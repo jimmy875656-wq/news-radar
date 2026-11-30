@@ -3,9 +3,9 @@ import os
 import requests
 import feedparser
 
-GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
-TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
+TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
+TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip()
 
 SEEN_FILE = "seen.json"
 
@@ -67,11 +67,15 @@ def fetch_new_items(seen_set):
     return new_items
 
 
+def parse_json_response(resp_json):
+    raw_text = resp_json["candidates"][0]["content"]["parts"][0]["text"].strip()
+    if raw_text.startswith("```"):
+        raw_text = raw_text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+    data = json.loads(raw_text)
+    return data if isinstance(data, list) else []
+
+
 def filter_with_gemini(items):
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    )
     items_text = "\n".join(
         f"{i}. [{item['source']}] {item['title']} | {item['link']}"
         for i, item in enumerate(items)
@@ -89,14 +93,43 @@ def filter_with_gemini(items):
 {items_text}
 """
     payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"},
     }
-    resp = requests.post(url, json=payload, timeout=45)
-    resp.raise_for_status()
-    raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-    data = json.loads(raw_text)
-    return data if isinstance(data, list) else []
+
+    vertex_ep = ("Vertex AI", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent")
+    studio_ep = ("AI Studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+    endpoints = [vertex_ep, studio_ep] if GEMINI_API_KEY.startswith("AQ.") else [studio_ep, vertex_ep]
+    models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+
+    last_error = ""
+    for label, template in endpoints:
+        for model in models:
+            url = f"{template.format(model=model)}?key={GEMINI_API_KEY}"
+            resp = requests.post(url, json=payload, timeout=45)
+            if resp.status_code == 200:
+                print(f"[AI 連線成功] {label} / {model}")
+                return parse_json_response(resp.json())
+            last_error = f"{label} ({model}) -> HTTP {resp.status_code}: {resp.text[:300]}"
+            print(f"[嘗試失敗] {last_error}")
+
+    if not GEMINI_API_KEY.startswith("AQ."):
+        list_resp = requests.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}",
+            timeout=20,
+        )
+        if list_resp.status_code == 200:
+            for m in list_resp.json().get("models", []):
+                name = m.get("name", "").replace("models/", "")
+                methods = m.get("supportedGenerationMethods", [])
+                if "flash" in name.lower() and "generateContent" in methods:
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent?key={GEMINI_API_KEY}"
+                    resp = requests.post(url, json=payload, timeout=45)
+                    if resp.status_code == 200:
+                        print(f"[AI 自動匹配成功] AI Studio / {name}")
+                        return parse_json_response(resp.json())
+
+    raise RuntimeError(f"Gemini API 連線失敗，詳細原因：{last_error}")
 
 
 def main():
