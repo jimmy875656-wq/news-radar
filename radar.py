@@ -68,7 +68,9 @@ def fetch_new_items(seen_set):
 
 
 def parse_json_response(resp_json):
-    raw_text = resp_json["candidates"][0]["content"]["parts"][0]["text"].strip()
+    parts = resp_json["candidates"][0]["content"]["parts"]
+    text_parts = [p.get("text", "") for p in parts if not p.get("thought") and p.get("text")]
+    raw_text = (text_parts[-1] if text_parts else parts[-1].get("text", "")).strip()
     if raw_text.startswith("```"):
         raw_text = raw_text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
     data = json.loads(raw_text)
@@ -97,37 +99,30 @@ def filter_with_gemini(items):
         "generationConfig": {"responseMimeType": "application/json"},
     }
 
-    vertex_ep = ("Vertex AI", "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent")
-    studio_ep = ("AI Studio", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
-    endpoints = [vertex_ep, studio_ep] if GEMINI_API_KEY.startswith("AQ.") else [studio_ep, vertex_ep]
-    models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    base_url = "https://generativelanguage.googleapis.com/v1beta/models"
+    models = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
     last_error = ""
-    for label, template in endpoints:
-        for model in models:
-            url = f"{template.format(model=model)}?key={GEMINI_API_KEY}"
-            resp = requests.post(url, json=payload, timeout=45)
-            if resp.status_code == 200:
-                print(f"[AI 連線成功] {label} / {model}")
-                return parse_json_response(resp.json())
-            last_error = f"{label} ({model}) -> HTTP {resp.status_code}: {resp.text[:300]}"
-            print(f"[嘗試失敗] {last_error}")
+    for model in models:
+        url = f"{base_url}/{model}:generateContent?key={GEMINI_API_KEY}"
+        resp = requests.post(url, json=payload, timeout=45)
+        if resp.status_code == 200:
+            print(f"[AI 連線成功] {model}")
+            return parse_json_response(resp.json())
+        last_error = f"{model} -> HTTP {resp.status_code}: {resp.text[:300]}"
+        print(f"[嘗試失敗] {last_error}")
 
-    if not GEMINI_API_KEY.startswith("AQ."):
-        list_resp = requests.get(
-            f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}",
-            timeout=20,
-        )
-        if list_resp.status_code == 200:
-            for m in list_resp.json().get("models", []):
-                name = m.get("name", "").replace("models/", "")
-                methods = m.get("supportedGenerationMethods", [])
-                if "flash" in name.lower() and "generateContent" in methods:
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent?key={GEMINI_API_KEY}"
-                    resp = requests.post(url, json=payload, timeout=45)
-                    if resp.status_code == 200:
-                        print(f"[AI 自動匹配成功] AI Studio / {name}")
-                        return parse_json_response(resp.json())
+    list_resp = requests.get(f"{base_url}?key={GEMINI_API_KEY}", timeout=20)
+    if list_resp.status_code == 200:
+        for m in list_resp.json().get("models", []):
+            name = m.get("name", "").replace("models/", "")
+            methods = m.get("supportedGenerationMethods", [])
+            if "flash" in name.lower() and "generateContent" in methods and name not in models:
+                url = f"{base_url}/{name}:generateContent?key={GEMINI_API_KEY}"
+                resp = requests.post(url, json=payload, timeout=45)
+                if resp.status_code == 200:
+                    print(f"[AI 自動匹配成功] {name}")
+                    return parse_json_response(resp.json())
 
     raise RuntimeError(f"Gemini API 連線失敗，詳細原因：{last_error}")
 
@@ -146,7 +141,7 @@ def main():
 
     sent_count = 0
     for alert in alerts:
-        if alert.get("score", 0) >= 8:
+        if float(alert.get("score", 0)) >= 8:
             msg = (
                 f"🚨 [{alert.get('category', '快訊')}] {alert.get('headline', '')}\n"
                 f"{alert.get('summary', '')}\n"
