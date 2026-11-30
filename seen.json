@@ -141,7 +141,28 @@
     "KATSEYE, Sombr & ADÉLA Honored on Forbes’ 2027 ’30 Under 30′ List::https://www.billboard.com/music/music-news/forbes-30-under-30-katseye-adela-sombr-2027-list-1236390811/",
     "[星原] 不會有人40等49農場還沒有閃蝶吧::https://www.ptt.cc/bbs/C_Chat/M.1796057071.A.DC0.html",
     "[星原]請問新角色等級怎麼提升？::https://www.ptt.cc/bbs/C_Chat/M.1796056806.A.B93.html",
-    "[閒聊] 讓AI猜日本ACG作品的建築場景的AI仿真圖::https://www.ptt.cc/bbs/C_Chat/M.1796056775.A.B31.html"
+    "[閒聊] 讓AI猜日本ACG作品的建築場景的AI仿真圖::https://www.ptt.cc/bbs/C_Chat/M.1796056775.A.B31.html",
+    "太狂！溫班亞瑪轟40分10籃板7阻攻　超越唐西奇又破神紀錄::https://sports.ettoday.net/news/3281161",
+    "網傳雲林縣府介入選務　張麗善回應了：不能做也不會做::https://www.ettoday.net/news/20261130/3281179.htm",
+    "統一獅林子崴不願再摧殘身體　張偉聖感性告別：謝謝不放棄的自己::https://sports.ettoday.net/news/3281188",
+    "快訊／墨西哥規模6.8強震　首都警報大作、總統記者會緊急暫停::https://www.ettoday.net/news/20261130/3281185.htm",
+    "白冰冰選後發「深陷糞堆最好閉嘴」引聯想　急澄清：2個月前就寫的::https://star.ettoday.net/news/3281183",
+    "貪圖便利找「地下匯兌」小心落入三方詐騙陷阱　恐變「人頭帳戶」::https://forum.ettoday.net/news/3281181",
+    "支持者要罷免蔣萬安？　沈伯洋批政治人物不查證：我不可能做這事::https://www.ettoday.net/news/20261130/3281184.htm",
+    "「單方面友誼」的3個跡象！最怕只有一個人在努力::https://fashion.ettoday.net/news/3281180",
+    "75歲嬤南投忘憂森林迷途 警義消尋獲護送下山::https://news.ltn.com.tw/news/life/breakingnews/5658877",
+    "現代詩人向明辭世 文化部頒贈旌揚狀::https://news.ltn.com.tw/news/life/breakingnews/5658837",
+    "高雄楠梓交流道匝道施工 用路人需改道興楠路::https://news.ltn.com.tw/news/life/breakingnews/5658865",
+    "六都電信信令人口數高雄增最多 網評：經濟活動顯著提升::https://news.ltn.com.tw/news/life/breakingnews/5658849",
+    "水潤金生！12月「最賺5生肖」出爐 第1名財權雙收、第2名雙線進財::https://ent.ltn.com.tw/news/breakingnews/5658890",
+    "王顯瑜遭爆私密影像後發聲！揭選前隱忍原因 駁毒品、政商傳聞::https://ent.ltn.com.tw/news/breakingnews/5658851",
+    "iFixit’s teardown of the revised Switch 2 reveals how easy battery swaps will be for some::https://www.theverge.com/tech/1046647/ifixit-nintendo-switch-2-joy-con-teardown-battery-swap",
+    "The best Cyber Monday deals we’ve found so far::https://www.theverge.com/gadgets/1046057/best-cyber-monday-deals-2026-tech-gadgets-gift-ideas",
+    "【圖多】《GTA6》第四章主線任務流程攻略，刷親密度記得在任務開始前做好準備::https://www.4gamers.com.tw/news/detail/83611/gta6-chapter-4--vice-city-baby-walkthrough-guide",
+    "《寶可夢》30週年紀念曲Official髭男dism獻唱！MADHOUSE製作 片尾藏《風與波》驚喜::https://www.4gamers.com.tw/news/detail/83616/pokemon-30th-anniversary-evergreen-special-music-video",
+    "真·波紋戰士《JoJo》荒木飛呂彥出席大阪商店開幕日 粉絲讚嘆：老師根本不會老::https://www.4gamers.com.tw/news/detail/83609/hirohiko-araki-attends-opening-day-of-the-jojo-world-osaka",
+    "《GTA6》上市後第二次更新修正大量卡關與閃退問題 角色汗流不止Bug終於解決::https://www.4gamers.com.tw/news/detail/83614/gta-6-second-update-fixes-bugs-crashes-sweaty-character-glitch",
+    "After Stealing the Show in GTA 6, Fans Revisit Lucia Actor's Original Performance in GTA Online's Casino::https://www.ign.com/articles/players-revisit-lucia-actor-gta-online-casino"
   ],
   "sent_events": [
     {
@@ -167,6 +188,18 @@
       "category": "動漫",
       "headline": "寶可夢30週年紀念動畫MV《Evergreen》重磅公開",
       "summary": "寶可夢官方釋出30週年紀念動畫MV《Evergreen》，由知名導演山田尚子執導、Official髭男dism獻唱。"
+    },
+    {
+      "ts": 1796057189,
+      "category": "遊戲",
+      "headline": "《GTA6》第二次更新上線！終於修好角色狂流汗Bug",
+      "summary": "上市後的第二次大更新修復了大量卡關與閃退問題，連玩家笑翻的「角色汗流不止」奇特Bug也終於被解決啦！"
+    },
+    {
+      "ts": 1796057189,
+      "category": "動漫",
+      "headline": "《JoJo》荒木飛呂彥現身大阪！60多歲凍齡外貌網驚呼：根本波紋戰士",
+      "summary": "作者荒木飛呂彥近日出席《JoJo》大阪商店開幕日，萬年不變的超狂凍齡外貌再度震撼全網，讓粉絲直呼老師根本是真人版波紋戰士！"
     }
   ]
 }
