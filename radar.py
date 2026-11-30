@@ -16,27 +16,39 @@ EVENT_MEMORY_HOURS = 36
 # 格式：(來源名稱, 網址, 每次最多抓幾則, 超過幾小時算舊聞)
 FEEDS = [
     ("台灣即時熱搜", "https://trends.google.com/trending/rss?geo=TW", 6, 4),
-    ("美國即時熱搜", "https://trends.google.com/trending/rss?geo=US", 6, 4),
     ("日本即時熱搜", "https://trends.google.com/trending/rss?geo=JP", 5, 4),
+    ("美國即時熱搜", "https://trends.google.com/trending/rss?geo=US", 5, 4),
     ("台灣頭條", "https://news.google.com/rss?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, 2),
-    ("國際頭條", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en", 6, 2),
-    ("中央社產經", "https://feeds.feedburner.com/rsscna/finance", 4, 2),
+    ("國際頭條", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en", 5, 2),
+    ("ETtoday即時", "https://feeds.feedburner.com/ettoday/realtime", 8, 2),
+    ("自由生活", "https://news.ltn.com.tw/rss/life.xml", 5, 2),
+    ("自由娛樂", "https://news.ltn.com.tw/rss/entertainment.xml", 5, 2),
+    ("中央社生活", "https://feeds.feedburner.com/rsscna/lifehealth", 4, 2),
+    ("中央社娛樂", "https://feeds.feedburner.com/rsscna/stars", 4, 2),
     ("中央社科技", "https://feeds.feedburner.com/rsscna/technology", 4, 2),
     ("中央社國際", "https://feeds.feedburner.com/rsscna/intworld", 4, 2),
-    ("中央社娛樂", "https://feeds.feedburner.com/rsscna/stars", 4, 2),
-    ("CNBC頭條", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", 4, 2),
-    ("CNBC市場", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839069", 4, 2),
-    ("科技文化", "https://www.theverge.com/rss/index.xml", 4, 2),
-    ("遊戲外電", "https://feeds.feedburner.com/ign/all", 4, 2),
-    ("巴哈GNN", "https://gnn.gamer.com.tw/rss.xml", 4, 2),
-    ("日本動漫", "https://www.animenewsnetwork.com/news/rss.xml?ann-edition=w", 4, 2),
-    ("電影娛樂", "https://variety.com/feed/", 4, 2),
-    ("音樂快訊", "https://www.billboard.com/feed/", 4, 2),
-    ("PTT股版", "https://www.ptt.cc/atom/Stock.xml", 4, 2),
-    ("PTT西洽", "https://www.ptt.cc/atom/C_Chat.xml", 4, 2),
+    ("科技文化Verge", "https://www.theverge.com/rss/index.xml", 4, 2),
+    ("4Gamers電玩", "https://www.4gamers.com.tw/rss/latest-news", 4, 2),
+    ("巴哈GNN", "https://news.google.com/rss/search?q=site:gnn.gamer.com.tw+when:1d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 4, 2),
+    ("IGN遊戲新聞", "https://feeds.feedburner.com/ign/news", 4, 2),
+    ("日本動漫ANN", "https://www.animenewsnetwork.com/news/rss.xml?ann-edition=us", 4, 2),
+    ("電影娛樂Variety", "https://variety.com/feed/", 4, 2),
+    ("音樂快訊Billboard", "https://www.billboard.com/feed/", 4, 2),
     ("PTT電影", "https://www.ptt.cc/atom/movie.xml", 4, 2),
-    ("全球重大地震", "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_day.atom", 4, 2),
 ]
+
+CATEGORY_EMOJI = {
+    "話題": "🔥",
+    "生活": "🔥",
+    "遊戲": "🎮",
+    "動漫": "🎮",
+    "娛樂": "🎬",
+    "影視": "🎬",
+    "音樂": "🎵",
+    "科技": "📱",
+    "突發": "⚡",
+    "國際": "🌍",
+}
 
 
 def load_state():
@@ -44,7 +56,6 @@ def load_state():
         return {"seen_uids": [], "sent_events": []}, True
     with open(SEEN_FILE, "r", encoding="utf-8") as f:
         data = json.load(f)
-    # 相容舊版 list 格式，無痛升級
     if isinstance(data, list):
         return {"seen_uids": data, "sent_events": []}, False
     return {
@@ -86,11 +97,19 @@ def is_recent(entry, max_hours):
 
 def fetch_new_items(seen_set):
     new_items = []
-    headers = {"User-Agent": "Mozilla/5.0"}
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     for source_name, url, limit, max_hours in FEEDS:
         try:
-            resp = requests.get(url, headers=headers, timeout=10)
+            resp = requests.get(url, headers=headers, timeout=12)
+            if resp.status_code != 200:
+                print(f"[異常] {source_name} -> HTTP {resp.status_code}")
+                continue
             feed = feedparser.parse(resp.content)
+            total = len(feed.entries)
+            if total == 0:
+                print(f"[無資料] {source_name} -> 解析不到任何文章")
+                continue
+            added = 0
             for entry in feed.entries[:limit]:
                 if not is_recent(entry, max_hours):
                     continue
@@ -104,8 +123,10 @@ def fetch_new_items(seen_set):
                         "title": title,
                         "link": link,
                     })
+                    added += 1
+            print(f"[正常] {source_name} -> 共 {total} 則，本次收錄 {added} 則時效內新訊")
         except Exception as e:
-            print(f"[略過來源] {source_name}: {e}")
+            print(f"[連線失敗] {source_name}: {e}")
     return new_items
 
 
@@ -132,18 +153,29 @@ def filter_with_gemini(items, sent_events):
     else:
         history_text = "（目前尚無歷史推播）"
 
-    prompt = f"""你是全知新聞情報總編輯。請從下方「最新消息清單」中，只挑選出「真正火爆、破圈級」的重大事件（評分 8 到 10 分，滿分 10 分）：
-- 入選標準：全球或台灣重大突發新聞、金融或科技巨震、一線巨星重大動態、3A 遊戲／動漫／大片重磅發布、重大天災或重大傷亡事故。
-- 排除標準：一般例行宣傳、普通影評攻略、小幅股價波動、PTT 閒聊或無實質進展的八卦廢文。
-- 跨來源加權：若同一件事同時出現在熱搜與新聞媒體中，可提高評分，並合併成一則最精確的快訊。
-- 【嚴格防重複規則】：請務必對照下方「已推播過的近期事件」。只要候選新聞與已推播清單講的是同一件事（即使換了不同媒體或標題字眼不同），一律略過不推播！唯有出現「重大新轉折或災情劇烈升級」時才可推播，且標題開頭必須加上「[後續更新]」。
+    prompt = f"""你是一位專門幫年輕族群掌握「全網最紅話題」的情報雷達總編，目標是讓使用者永遠是朋友圈裡第一個知道大事的人。
+請從下方「最新消息清單」中，只挑選出**高記憶點、高討論度、發到朋友群組會立刻引發熱議**的事件（評分 8 到 10 分，滿分 10 分）：
+
+【必選標準（具備高社交話題性）】
+1. 貼近日常的全網爆點：台灣社群瘋傳的炎上事件、迷因爆紅、大型民生變動（颱風假、連假、大品牌超商／速食／手搖／串流漲價或超狂聯名與大出包）。
+2. 娛樂／影視／音樂核彈：一線巨星或日韓大咖來台開唱、重磅戀情／醜聞／復出、現象級大片或熱門動畫電影定檔與預告、神曲突襲。
+3. 遊戲／動漫／科技破圈：3A 大作重大情報／發售／延期、現象級動漫重大消息（動畫化、完結、作者大事）、知名遊戲大炎上或跨界聯動、AI／手機／硬體讓一般人也驚呼的新突破或全球大當機。
+4. 歷史級突發大事：真的會震撼全台灣或改變全球局勢的超大事件（例如全台強烈有感大地震、重大海嘯、全球級金融或戰爭巨變）。
+
+【嚴格排除（看了沒記憶點、朋友群組不會聊）】
+- 國外偏遠地區地震、無傷亡小天災、一般地方工安意外、普通車禍火災或社會刑案。
+- 無聊的例行公事：政治人物口水戰、官員例行發言、普通企業財報或小幅股價漲跌、小咖網紅八卦、一般手遊例行維護或遊戲攻略評測。
+
+【跨來源與防重複規則】
+- 若同一件事同時出現在熱搜與多家媒體，優先提高評分並合併成一則最精簡的快訊。
+- 請務必對照下方「已推播過的近期事件」：只要講的是同一件事（即使換了媒體或標題不同），一律略過！唯有出現「戲劇性大反轉」才可推播，且標題開頭必須加上「[後續更新]」。
 
 【已推播過的近期事件（禁止重複）】：
 {history_text}
 
-請嚴格回傳 JSON 陣列（如果沒有新的 8 分以上事件，回傳空陣列 []）。
+請嚴格回傳 JSON 陣列（如果沒有達到 8 分以上、值得分享給朋友的大事，回傳空陣列 []）。
 每筆物件格式：
-{{"category": "分類如財經/科技/娛樂/遊戲/動漫/災害", "score": 9, "headline": "繁體中文精簡標題", "summary": "兩句話以內的繁體中文重點", "link": "原始網址"}}
+{{"category": "限選其一：話題/生活/遊戲/動漫/娛樂/音樂/科技/突發/國際", "score": 9, "headline": "繁體中文有記憶點的精簡標題", "summary": "兩句話以內、口語好懂的繁體中文重點", "link": "原始網址"}}
 
 【最新消息清單】：
 {items_text}
@@ -187,22 +219,23 @@ def main():
 
     new_items = fetch_new_items(seen_set)
     if not new_items:
-        print("本次無 2 小時內新消息。")
+        print("本次無時效內新消息。")
         save_state(state)
         return
 
-    batch = new_items[:80]
+    batch = new_items[:100]
     alerts = filter_with_gemini(batch, state["sent_events"])
 
     sent_count = 0
     now_ts = int(time.time())
     for alert in alerts:
         if float(alert.get("score", 0)) >= 8:
-            cat_raw = str(alert.get("category", "快訊")).strip()
+            cat_raw = str(alert.get("category", "話題")).strip()
             headline_raw = str(alert.get("headline", "")).strip()
             summary_raw = str(alert.get("summary", "")).strip()
             link_raw = str(alert.get("link", "")).strip()
 
+            icon = CATEGORY_EMOJI.get(cat_raw, "🔥")
             cat = html.escape(cat_raw)
             headline = html.escape(headline_raw)
             summary = html.escape(summary_raw)
@@ -212,7 +245,7 @@ def main():
                 else ""
             )
 
-            msg = f"🚨 <b>[{cat}] {headline}</b>\n{summary}{link_line}"
+            msg = f"{icon} <b>[{cat}] {headline}</b>\n{summary}{link_line}"
             send_telegram(msg)
             state["sent_events"].append({
                 "ts": now_ts,
@@ -223,12 +256,12 @@ def main():
             sent_count += 1
 
     if is_first_run and sent_count == 0:
-        send_telegram("✅ 全知新聞雷達（升級版）已啟動！目前暫無 8 分以上重大快訊。")
+        send_telegram("✅ 朋友圈情報雷達已啟動！只推播真正值得聊的破圈大事。")
 
     for item in new_items:
         state["seen_uids"].append(item["uid"])
     save_state(state)
-    print(f"掃描 {len(new_items)} 則新消息，已推播 {sent_count} 則重大快訊。")
+    print(f"總計掃描 {len(new_items)} 則新消息，已推播 {sent_count} 則話題快訊。")
 
 
 if __name__ == "__main__":
