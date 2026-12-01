@@ -17,22 +17,24 @@ TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip()
 SEEN_FILE = "seen.json"
 MAX_AGE_HOURS = 24
 EVENT_MEMORY_HOURS = 72
-MIN_HYPE_SCORE = 9.0
+MIN_HYPE_SCORE = 8.0
 MAX_ALERTS_PER_RUN = 2
 
 # 格式：(來源名稱, 網址, 每次最多抓幾則, 軌道類型: "熱度" / "首發")
 FEEDS = [
-    # === 軌道二主力：真實熱度與全網炸鍋網 ===
+    # === 軌道二主力：真實熱度與台日韓全網炸鍋 ===
     ("台灣熱搜Trends", "https://trends.google.com/trending/rss?geo=TW", 8, "熱度"),
     ("美國熱搜Trends", "https://trends.google.com/trending/rss?geo=US", 8, "熱度"),
     ("日本熱搜Trends", "https://trends.google.com/trending/rss?geo=JP", 6, "熱度"),
     ("韓國熱搜Trends", "https://trends.google.com/trending/rss?geo=KR", 5, "熱度"),
     ("英國熱搜Trends", "https://trends.google.com/trending/rss?geo=GB", 5, "熱度"),
+    ("台日韓社群炎上", f"https://news.google.com/rss/search?q={quote_plus('(日本 OR 韓國 OR 台灣) (炎上 OR 震驚 OR 瘋傳 OR 傻眼 OR 隨機) when:2d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "熱度"),
     ("HN科技高分榜(250+讚)", "https://hnrss.org/frontpage?points=250", 5, "熱度"),
     ("台灣頭條", "https://news.google.com/rss?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "熱度"),
     ("國際頭條", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en", 5, "熱度"),
 
-    # === 軌道一主力：YouTube 官方必爆頻道（直接附片） ===
+    # === 軌道一主力：台灣影城特典搶票 + YouTube 官方頻道 ===
+    ("台灣電影特典情報", f"https://news.google.com/rss/search?q={quote_plus('(電影海報 OR 影城特典 OR 威秀 OR IMAX OR 預售票 OR 復仇者聯盟 OR 劇場版) when:2d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "首發"),
     ("YT官方-Marvel", "https://www.youtube.com/feeds/videos.xml?channel_id=UCvC4D8onUfXzvjTOM-dBfEA", 3, "首發"),
     ("YT官方-MrBeast", "https://www.youtube.com/feeds/videos.xml?channel_id=UCX6OQ3DkcsbYNE6H8uQQuVA", 2, "首發"),
     ("YT官方-IShowSpeed", "https://www.youtube.com/feeds/videos.xml?channel_id=UCWsDFcIhY2DBi3GB5uykGXA", 3, "首發"),
@@ -398,34 +400,33 @@ def stage1_dual_track_hunt(items, sent_events):
     else:
         history_text = "（尚無歷史紀錄）"
 
-    prompt = f"""你是「雙軌制全網核彈獵人」，替一位熱愛「重大震撼彈、高熱度破圈話題」的年輕觀眾把關。
-觀眾的興趣雷達包含：3A 大作與射擊／開放世界遊戲（如 GTA6、三角洲行動、頂級大作外洩）、旗艦手機與顛覆性 3C 黑科技、頂流實況主／網紅狂舉（如 IShowSpeed、MrBeast、大型炎上）、超級大片與神作動漫續集（如復仇者聯盟）、狂人科技／太空壯舉（馬斯克、NASA）、巨頭離譜醜聞、天團解散、台灣歷史級大事。
+    prompt = f"""你是「雙軌制全網重磅情報獵人」，替一位住在台灣、喜歡「一看就想點開、甚至想轉發給朋友聊」的年輕觀眾挑新聞。
+理想節奏是一天挑出 **3～6 則** 真正有討論度或搶手價值的精選事件；請從候選清單中，挑出達到 **8.0～10 分（滿分 10 分）** 的事件（若這批全都很平淡才回傳 []）。
 
-請運用【雙軌標準】從候選清單中，只挑出真正達到 **9.0～10 分** 的頂級事件（寧缺勿濫，若無夠格大事請果斷回傳 []）：
+【8.0～10 分必搶白名單（符合即可入選）】：
+1. **核彈級大作與影視搶手情報**：3A 遊戲重大外洩／新作發表（如 GTA、射擊與開放世界大作）、超級大片續集與預告（如復仇者聯盟、漫威、神作動漫劇場版），**包含台灣影城限量海報開賣、重磅特典、IMAX 預售開搶等值得分享給朋友的實用熱點**。
+2. **台日韓高共鳴震撼與輿論炎上**：在台灣、日本、韓國引爆社群熱議或跨國爭議的重大社會事件（例如東京車站隨機推人落軌案、中港台日韓熱議奇聞、台灣重大政壇與民生事件）。
+3. **旗艦 3C、黑科技與太空壯舉**：旗艦手機重磅發表／規格大外洩／大翻車、顛覆性 AI 突破、馬斯克狂點子、NASA 宇宙任務。
+4. **頂流實況主／網紅與娛樂大瓜**：IShowSpeed、MrBeast、台灣大咖創作者破紀錄企劃或大炎上；頂級名人醜聞、天團解散／合體、重大震撼彈。
+5. **全網實測高熱度黑馬（炸鍋軌）**：台灣熱搜 20,000+ 或美日韓熱搜 100,000+ 且背後有精彩故事；多來源同時報導的共振話題；HN 高分科技榜熱門討論。
 
-【軌道一：首發（天生核彈，不等發酵直接秒發）】
-- 3A 遊戲史詩外洩、官方重磅預告片（如 Rockstar / Marvel / 大廠直發）、旗艦手機或 AI 劃時代發表／大翻車、巨頭醜聞、太空重大任務、天團解散、頂流創作者破紀錄企劃。
+【過濾黑名單（給 7.5 分以下、不要入選）】：
+- 遊戲單純修 Bug 小更新檔、例行平衡調整、冷門手遊一般活動。
+- 藝人單純出席開幕／寫真／凍齡水文、例行財報、分析師喊盤、小幅股價漲跌。
+- 例行體育球賽比分、中階平庸手機小傳聞、冷門小片宣傳。
+- 與東亞／台灣無共鳴的歐美遠方地方治安小案，或沒造成重大災情的普通外國地震。
+- 多條新聞講同一件事時，只保留資訊最豐富的那 1 條。
 
-【軌道二：炸鍋（靠客觀熱度數據抓出全網瘋傳的黑馬）】
-- 真實搜尋量暴衝（例：台灣熱搜 50,000+、美日韓英熱搜 200,000+，且背後有具體大事件而非單純球賽比分或例行節日）。
-- 同一件事同時出現在多個不同來源（跨站共振），或登上 HN 高分科技榜引發全球熱議。
-
-【秒殺黑名單（一律 5 分以下、絕對禁止入選）】：
-- 遊戲修 Bug 小更新、單純攻略／打折、例行季賽比分、一般體育賽事結果。
-- 藝人單純出席開幕／寫真／凍齡話題、例行財報、分析師喊盤、小幅股價漲跌。
-- 平庸中階手機的小改款傳聞、無毀滅性災情的外國地震或外國單一治安個案。
-- 多條新聞講同一件事時，只挑資訊最全或附有官方影片的那 1 條。
-
-【嚴格防重複】：比對下方「已推播過的近期事件」，同一件事禁止重複入選（除非出現顛覆性大反轉）：
+【嚴格防重複】：比對下方「已推播過的近期事件」，同一件事禁止重複入選（除非出現重大大反轉）：
 {history_text}
 
-請嚴格回傳 JSON 陣列（最多 {MAX_ALERTS_PER_RUN} 筆；未達 9 分回傳 []）：
+請嚴格回傳 JSON 陣列（單次最多 {MAX_ALERTS_PER_RUN} 筆；未達 8.0 分回傳 []）：
 [{{
   "index": 清單編號整數,
-  "score": 9.5,
+  "score": 8.5,
   "track": "首發" 或 "炸鍋",
-  "category": "簡短分類如遊戲大瓜/3C黑科技/實況奇聞/影視震撼/宇宙計畫/全網熱議",
-  "reason": "一句話說明為何夠炸（若是炸鍋軌，請註明其熱度數字或共振現象）",
+  "category": "簡短分類如影視好康/日韓熱議/遊戲大瓜/3C黑科技/實況奇聞/台灣大事/宇宙計畫",
+  "reason": "一句話說明為何值得點開或分享給朋友",
   "search_query": "用來在新聞引擎撈取這件事更多報導的 3~5 字核心關鍵字"
 }}]
 
@@ -441,31 +442,31 @@ def stage2_storyteller(item, ctx, pick):
     track = pick.get("track", "首發")
     traffic_note = f"（實測熱度：{item['traffic']}）" if item.get("traffic") else ""
 
-    prompt = f"""你是「老高與小茉」風格的頂級說書人兼科技流行文化評論家，擅長把重磅事件講得像深夜跟朋友聊奇聞一樣讓人停不下來。
+    prompt = f"""你是「老高與小茉」風格的頂級說書人兼流行文化情報通，擅長把熱門大事或搶手情報講得像跟朋友聊天一樣過癮、讓人看完想順手轉發。
 
-請根據以下素材，寫一篇繁體中文（台灣用語）深度說書解讀：
+請根據以下素材，寫一篇繁體中文（台灣用語）深度解讀：
 - 事件類型：{track}軌 {traffic_note}
 - 原始標題：{item['title']}
 - 來源：{item['source']}
-- 入選爆點：{pick.get('reason', '')}
+- 入選亮點：{pick.get('reason', '')}
 - 多方素材內文：
 {source_text}
 
 【寫作規範】：
-1. 字數控制在 **340～500 字**，節奏緊湊、資訊密度高，零官腔廢話。
-2. 分成 3～4 段（段落間空一行，每段開頭可用 1 個精準表情符號帶節奏）：
-   - 第一段：一句話核彈鉤子，直接丟出最離譜的核心（若是「炸鍋」軌，順口點出全網到底燒得多誇張）。
-   - 第二段：把前因後果、關鍵人物或技術／作品背景講透，讓沒跟到的人秒懂。
-   - 第三段：拆解「最扯細節」、「背後算計」或「全網吵翻天的核心爭議」。
-   - 第四段：留一個有記憶點的犀利收尾或後續看點。
-3. 嚴守事實：絕不杜撰素材中沒提到的假數據或假引語；若素材偏短，可善用真實產業背景與歷史脈絡來加深討論厚度。
+1. 字數控制在 **320～460 字**，節奏俐落、零新聞稿官腔。
+2. 分成 3～4 段（段落間空一行，每段開頭用 1 個精準表情符號帶節奏）：
+   - 第一段：核彈鉤子，一句話拋出最吸睛的核心（若為影城海報／特典／搶票情報，直接點出有多搶手）。
+   - 第二段：交代前因後果、關鍵細節或實用資訊（如時間、地點、人物背景）。
+   - 第三段：拆解「最扯亮點」、「台日韓網友吵翻天的焦點」或「背後門道」。
+   - 第四段：有記憶點的犀利收尾，或一句適合揪朋友聊的看點。
+3. 嚴守事實：絕不編造素材中沒出現的虛假數字、價格、日期或假引語；若素材偏短，可善用真實背景脈絡加深討論。
 
 請嚴格回傳 JSON 物件：
 {{
-  "category": "{pick.get('category', '重磅震撼')}",
+  "category": "{pick.get('category', '重磅熱議')}",
   "headline": "24字以內、讓人忍不住秒點開的繁體中文標題",
   "story": "完整說書內文（使用 \\n\\n 分段，不要使用 Markdown 星號或井字號）",
-  "youtube_query": "最適合在 YouTube 搜出現場影片、實測或深度解析的精準關鍵字"
+  "youtube_query": "最適合在 YouTube 搜出現場影片、預告或解析的精準關鍵字"
 }}
 """
     result = call_gemini_json(prompt)
@@ -483,7 +484,7 @@ def send_story_to_telegram(story_data, item, ctx, track):
     story_raw = str(story_data.get("story", "")).strip()
     yt_query = str(story_data.get("youtube_query", headline_raw)).strip()
 
-    badge = "⚡ 核彈首發" if track == "首發" else "🔥 全網炸鍋"
+    badge = "⚡ 搶先情報" if track == "首發" else "🔥 全網炸鍋"
     cat = html.escape(cat_raw)
     headline = html.escape(headline_raw)
     story = html.escape(story_raw)
@@ -523,84 +524,4 @@ def send_story_to_telegram(story_data, item, ctx, track):
                     "chat_id": TELEGRAM_CHAT_ID,
                     "text": story,
                     "parse_mode": "HTML",
-                    "disable_web_page_preview": True,
-                    "reply_markup": reply_markup,
-                })
-                msg_resp.raise_for_status()
-                return cat_raw, headline_raw, story_raw[:120]
-            print(f"[封面傳送失敗，改純文字] {photo_resp.text[:200]}")
-
-    msg_resp = send_telegram_api("sendMessage", {
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": full_text,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": not bool(ctx["youtube_url"]),
-        "reply_markup": reply_markup,
-    })
-    msg_resp.raise_for_status()
-    return cat_raw, headline_raw, story_raw[:120]
-
-
-def main():
-    state, is_first_run = load_state()
-    seen_set = set(state["seen_uids"])
-
-    new_items = fetch_all_new_items(seen_set)
-    if not new_items:
-        print("本次無 24 小時內新消息。")
-        save_state(state)
-        return
-
-    batch = new_items[:220]
-    picks = stage1_dual_track_hunt(batch, state["sent_events"])
-    print(f"[雙軌海選結果] {json.dumps(picks, ensure_ascii=False)}")
-
-    sent_count = 0
-    now_ts = int(time.time())
-    used_indices = set()
-
-    for pick in picks:
-        if sent_count >= MAX_ALERTS_PER_RUN:
-            break
-        try:
-            idx = int(pick.get("index", -1))
-            score = float(pick.get("score", 0))
-        except (TypeError, ValueError):
-            continue
-        if score < MIN_HYPE_SCORE or idx < 0 or idx >= len(batch) or idx in used_indices:
-            continue
-        used_indices.add(idx)
-
-        item = batch[idx]
-        track = pick.get("track", item.get("track_hint", "首發"))
-        search_query = str(pick.get("search_query", "")).strip()
-
-        ctx = fetch_article_context(item, search_query)
-        story_data = stage2_storyteller(item, ctx, pick)
-        if not story_data.get("story"):
-            continue
-
-        cat_raw, headline_raw, summary_snippet = send_story_to_telegram(story_data, item, ctx, track)
-        state["sent_events"].append({
-            "ts": now_ts,
-            "category": cat_raw,
-            "headline": headline_raw,
-            "summary": summary_snippet,
-        })
-        sent_count += 1
-        print(f"[已推播-{track}] ({score}分) {headline_raw} | 熱度:{item.get('traffic','-')} | 圖:{bool(ctx['image_url'])} | 影:{bool(ctx['youtube_url'])}")
-
-    if is_first_run and sent_count == 0:
-        send_telegram_api("sendMessage", {
-            "chat_id": TELEGRAM_CHAT_ID,
-            "text": "✅ 雙軌制全知說書雷達已啟動！目前尚無 9 分以上核彈事件，靜音待命中。",
-        })
-
-    for item in new_items:
-        state["seen_uids"].append(item["uid"])
-    save_state(state)
-    print(f"總計掃描 {len(new_items)} 則新消息，最終推播 {sent_count} 則雙軌說書。")
-
-
-if __name__ == "__main__":
-    main()
+               
