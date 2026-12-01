@@ -524,4 +524,84 @@ def send_story_to_telegram(story_data, item, ctx, track):
                     "chat_id": TELEGRAM_CHAT_ID,
                     "text": story,
                     "parse_mode": "HTML",
-               
+                    "disable_web_page_preview": True,
+                    "reply_markup": reply_markup,
+                })
+                msg_resp.raise_for_status()
+                return cat_raw, headline_raw, story_raw[:120]
+            print(f"[封面傳送失敗，改純文字] {photo_resp.text[:200]}")
+
+    msg_resp = send_telegram_api("sendMessage", {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": full_text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": not bool(ctx["youtube_url"]),
+        "reply_markup": reply_markup,
+    })
+    msg_resp.raise_for_status()
+    return cat_raw, headline_raw, story_raw[:120]
+
+
+def main():
+    state, is_first_run = load_state()
+    seen_set = set(state["seen_uids"])
+
+    new_items = fetch_all_new_items(seen_set)
+    if not new_items:
+        print("本次無 24 小時內新消息。")
+        save_state(state)
+        return
+
+    batch = new_items[:240]
+    picks = stage1_dual_track_hunt(batch, state["sent_events"])
+    print(f"[雙軌海選結果] {json.dumps(picks, ensure_ascii=False)}")
+
+    sent_count = 0
+    now_ts = int(time.time())
+    used_indices = set()
+
+    for pick in picks:
+        if sent_count >= MAX_ALERTS_PER_RUN:
+            break
+        try:
+            idx = int(pick.get("index", -1))
+            score = float(pick.get("score", 0))
+        except (TypeError, ValueError):
+            continue
+        if score < MIN_HYPE_SCORE or idx < 0 or idx >= len(batch) or idx in used_indices:
+            continue
+        used_indices.add(idx)
+
+        item = batch[idx]
+        track = pick.get("track", item.get("track_hint", "首發"))
+        search_query = str(pick.get("search_query", "")).strip()
+
+        ctx = fetch_article_context(item, search_query)
+        story_data = stage2_storyteller(item, ctx, pick)
+        if not story_data.get("story"):
+            continue
+
+        cat_raw, headline_raw, summary_snippet = send_story_to_telegram(story_data, item, ctx, track)
+        state["sent_events"].append({
+            "ts": now_ts,
+            "category": cat_raw,
+            "headline": headline_raw,
+            "summary": summary_snippet,
+        })
+        sent_count += 1
+        print(f"[已推播-{track}] ({score}分) {headline_raw} | 熱度:{item.get('traffic','-')} | 圖:{bool(ctx['image_url'])} | 影:{bool(ctx['youtube_url'])}")
+
+    if is_first_run and sent_count == 0:
+        send_telegram_api("sendMessage", {
+            "chat_id": TELEGRAM_CHAT_ID,
+            "text": "✅ 雙軌制全知說書雷達已啟動！目前尚無 8 分以上精選事件，待命中。",
+        })
+
+    for item in new_items:
+        state["seen_uids"].append(item["uid"])
+    save_state(state)
+    print(f"總計掃描 {len(new_items)} 則新消息，最終推播 {sent_count} 則雙軌說書。")
+
+
+if __name__ == "__main__":
+    main()
