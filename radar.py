@@ -20,17 +20,22 @@ MAX_AGE_HOURS = 24
 EVENT_MEMORY_HOURS = 72
 MIN_HYPE_SCORE = 8.0
 MAX_ALERTS_PER_RUN = 2
+VIP_SEED_VER = 2
 TW_TZ = timezone(timedelta(hours=8))
 
 DEFAULT_VIP_WATCHLIST = [
-    "GTA 6", "GTA6", "復仇者聯盟", "Avengers", "三角洲行動", "Delta Force",
-    "威秀", "IMAX", "海報", "特典", "IShowSpeed", "MrBeast",
+    "GTA 6", "GTA6", "三角洲行動", "Delta Force", "魔物獵人", "艾爾登法環", "黑神話",
+    "復仇者聯盟", "Avengers", "威秀", "IMAX", "海報", "特典",
+    "獵人", "死神", "咒術迴戰", "葬送的芙莉蓮", "YOASOBI",
+    "馬斯克", "Musk", "SpaceX", "Tesla", "輝達", "Nvidia", "OpenAI",
+    "POCO", "Nothing Phone", "IShowSpeed", "MrBeast",
 ]
 
 LIKE_WORDS = {"讚", "推", "喜歡", "超扯", "神", "有料", "+1", "👍", "🔥", "❤️"}
 DISLIKE_WORDS = {"水", "無聊", "爛", "不要", "別推", "太水", "-1", "👎", "🗑️"}
 
 FEEDS = [
+    # === 軌道二：真實熱度與台日韓全網炸鍋 ===
     ("台灣熱搜Trends", "https://trends.google.com/trending/rss?geo=TW", 8, "熱度"),
     ("美國熱搜Trends", "https://trends.google.com/trending/rss?geo=US", 8, "熱度"),
     ("日本熱搜Trends", "https://trends.google.com/trending/rss?geo=JP", 6, "熱度"),
@@ -40,10 +45,26 @@ FEEDS = [
     ("HN科技高分榜(250+讚)", "https://hnrss.org/frontpage?points=250", 5, "熱度"),
     ("台灣頭條", "https://news.google.com/rss?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "熱度"),
     ("國際頭條", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en", 5, "熱度"),
+
+    # === 軌道一：華爾街商業核彈＆科技巨頭專線 ===
+    ("華爾街日報-商業", "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness", 6, "首發"),
+    ("華爾街日報-科技", "https://feeds.content.dowjones.io/public/rss/RSSWSJD", 6, "首發"),
+    ("CNBC財經頭條", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", 6, "首發"),
+    ("科技創投TechCrunch", "https://techcrunch.com/feed/", 5, "首發"),
+    ("全球科技巨頭專線", f"https://news.google.com/rss/search?q={quote_plus('(馬斯克 OR Musk OR SpaceX OR Tesla OR 輝達 OR Nvidia OR OpenAI OR 蘋果) when:2d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "首發"),
+
+    # === 軌道一：個人化客製專線（影城特典／手機耳機／動漫日音／神級聯名限免） ===
     ("台灣電影特典情報", f"https://news.google.com/rss/search?q={quote_plus('(電影海報 OR 影城特典 OR 威秀 OR IMAX OR 預售票 OR 復仇者聯盟 OR 劇場版) when:2d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "首發"),
+    ("手機耳機3C重磅", f"https://news.google.com/rss/search?q={quote_plus('(POCO OR Nothing Phone OR 旗艦手機 OR 降噪耳機 OR Sony耳機 OR Soundcore) (發表 OR 台灣上市 OR 規格 OR 外洩 OR 跳水) when:2d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 5, "首發"),
+    ("神作動漫與日音來台", f"https://news.google.com/rss/search?q={quote_plus('(獵人 OR 死神BLEACH OR 咒術迴戰 OR 葬送的芙莉蓮 OR 無職轉生 OR 刀劍神域 OR YOASOBI) (動畫 OR 復刊 OR 劇場版 OR 演唱會 OR 搶票) when:2d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 5, "首發"),
+    ("3A限免與超狂聯名", f"https://news.google.com/rss/search?q={quote_plus('(Steam 限免 OR Epic 限免 OR 破盤史低 OR 麥當勞 聯名 OR 肯德基 聯名 OR 怪物彈珠 合作 OR 貓咪大戰爭 合作) when:2d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 5, "首發"),
+
+    # === 軌道一：YouTube 官方必爆頻道 ===
     ("YT官方-Marvel", "https://www.youtube.com/feeds/videos.xml?channel_id=UCvC4D8onUfXzvjTOM-dBfEA", 3, "首發"),
     ("YT官方-MrBeast", "https://www.youtube.com/feeds/videos.xml?channel_id=UCX6OQ3DkcsbYNE6H8uQQuVA", 2, "首發"),
     ("YT官方-IShowSpeed", "https://www.youtube.com/feeds/videos.xml?channel_id=UCWsDFcIhY2DBi3GB5uykGXA", 3, "首發"),
+
+    # === 軌道一：全球遊戲、3C硬體、太空科幻與娛樂一手站 ===
     ("實況網紅Dexerto", "https://www.dexerto.com/feed/", 6, "首發"),
     ("遊戲秘辛InsiderGaming", "https://insider-gaming.com/feed/", 5, "首發"),
     ("遊戲重磅VGC", "https://www.videogameschronicle.com/feed/", 5, "首發"),
@@ -199,7 +220,7 @@ def fetch_single_feed(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
 
 def fetch_feeds_parallel(feeds, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
     all_items = []
-    with ThreadPoolExecutor(max_workers=10) as ex:
+    with ThreadPoolExecutor(max_workers=12) as ex:
         for f in [ex.submit(fetch_single_feed, cfg, seen_set, vip_list, max_hours) for cfg in feeds]:
             items, log = f.result()
             print(log)
@@ -262,6 +283,7 @@ def load_state():
         "seen_uids": [], "sent_events": [],
         "taste": {"likes": [], "dislikes": []},
         "vip_watchlist": list(DEFAULT_VIP_WATCHLIST),
+        "vip_seed_ver": VIP_SEED_VER,
         "last_update_id": 0, "last_night_egg_date": "",
     }
     if not os.path.exists(SEEN_FILE):
@@ -275,12 +297,19 @@ def load_state():
         data.setdefault(k, v)
     data["taste"].setdefault("likes", [])
     data["taste"].setdefault("dislikes", [])
+    if data.get("vip_seed_ver", 0) < VIP_SEED_VER:
+        existing = {x.lower() for x in data["vip_watchlist"]}
+        for kw in DEFAULT_VIP_WATCHLIST:
+            if kw.lower() not in existing:
+                data["vip_watchlist"].append(kw)
+                existing.add(kw.lower())
+        data["vip_seed_ver"] = VIP_SEED_VER
     return data, False
 
 
 def save_state(state):
     cutoff = time.time() - EVENT_MEMORY_HOURS * 3600
-    state["seen_uids"] = state["seen_uids"][-4000:]
+    state["seen_uids"] = state["seen_uids"][-4500:]
     state["sent_events"] = [e for e in state["sent_events"] if e.get("ts", 0) >= cutoff][-80:]
     state["taste"]["likes"] = state["taste"]["likes"][-25:]
     state["taste"]["dislikes"] = state["taste"]["dislikes"][-25:]
@@ -372,36 +401,31 @@ def process_telegram_interactions(state):
         msg = upd.get("message") or {}
         if str(msg.get("chat", {}).get("id", "")) != TELEGRAM_CHAT_ID:
             continue
-        text = (msg.get("text") or "").strip()
-        msg_id = msg.get("message_id")
+        text, msg_id = (msg.get("text") or "").strip(), msg.get("message_id")
         if not text:
             continue
 
-        # 1. VIP 哨兵指令
         if text == "/vip":
             vips = "、".join(state["vip_watchlist"]) or "（目前空白）"
-            reply_tg(f"👑 <b>目前 VIP 追蹤哨兵：</b>\n{html.escape(vips)}\n\n新增：<code>/vip +關鍵字</code>\n移除：<code>/vip -關鍵字</code>", msg_id)
+            reply_tg(f"👑 <b>目前 VIP 追蹤哨兵（共 {len(state['vip_watchlist'])} 組）：</b>\n{html.escape(vips)}\n\n新增：<code>/vip +關鍵字</code>\n移除：<code>/vip -關鍵字</code>", msg_id)
             continue
         if text.startswith("/vip +") or text.startswith("追蹤 "):
             kw = text.split("+", 1)[1].strip() if text.startswith("/vip +") else text[3:].strip()
-            if kw and kw not in state["vip_watchlist"]:
+            if kw and kw.lower() not in {x.lower() for x in state["vip_watchlist"]}:
                 state["vip_watchlist"].append(kw)
-                reply_tg(f"👑 已把「<b>{html.escape(kw)}</b>」加入 VIP 哨兵！以後一有重磅進展優先放行。", msg_id)
+                reply_tg(f"👑 已將「<b>{html.escape(kw)}</b>」加入 VIP 哨兵！", msg_id)
             continue
         if text.startswith("/vip -") or text.startswith("取消追蹤 "):
             kw = text.split("-", 1)[1].strip() if text.startswith("/vip -") else text[5:].strip()
             state["vip_watchlist"] = [x for x in state["vip_watchlist"] if x.lower() != kw.lower()]
             reply_tg(f"🗑️ 已將「<b>{html.escape(kw)}</b>」移出 VIP 哨兵。", msg_id)
             continue
-
-        # 2. 口味記憶查詢
         if text == "/taste":
             likes = "\n".join(f"👍 {x}" for x in state["taste"]["likes"][-10:]) or "（尚無）"
             dislikes = "\n".join(f"👎 {x}" for x in state["taste"]["dislikes"][-10:]) or "（尚無）"
             reply_tg(f"🧠 <b>AI 目前學到的你的口味：</b>\n\n<b>超愛題材：</b>\n{html.escape(likes)}\n\n<b>少推題材：</b>\n{html.escape(dislikes)}", msg_id)
             continue
 
-        # 3. 回覆卡片：調教口味 或 雙向追問
         rep = msg.get("reply_to_message")
         if rep:
             rep_id = rep.get("message_id")
@@ -410,22 +434,19 @@ def process_telegram_interactions(state):
             if text in LIKE_WORDS:
                 if title_tag not in state["taste"]["likes"]:
                     state["taste"]["likes"].append(title_tag)
-                reply_tg(f"👍 收到！已記住你喜歡這類題材：\n<b>{html.escape(title_tag)}</b>", msg_id)
+                reply_tg(f"👍 收到！已記住你愛這類題材：\n<b>{html.escape(title_tag)}</b>", msg_id)
                 continue
             if text in DISLIKE_WORDS:
                 if title_tag not in state["taste"]["dislikes"]:
                     state["taste"]["dislikes"].append(title_tag)
-                reply_tg(f"🗑️ 收到！以後會幫你擋掉這類偏水內容：\n<b>{html.escape(title_tag)}</b>", msg_id)
+                reply_tg(f"🗑️ 收到！以後會幫你擋掉這類內容：\n<b>{html.escape(title_tag)}</b>", msg_id)
                 continue
             ctx_text = f"{title_tag}\n{matched.get('context', '')}" if matched else (rep.get("text") or rep.get("caption") or "")
-            ans = answer_followup(text, ctx_text)
-            reply_tg(f"💡 <b>深入解答：</b>\n\n{html.escape(ans)}", msg_id)
+            reply_tg(f"💡 <b>深入解答：</b>\n\n{html.escape(answer_followup(text, ctx_text))}", msg_id)
             continue
 
-        # 4. 一般直接發問
         if not text.startswith("/"):
-            ans = answer_followup(text, "")
-            reply_tg(f"💬 {html.escape(ans)}", msg_id)
+            reply_tg(f"💬 {html.escape(answer_followup(text, ''))}", msg_id)
 
 
 def stage1_dual_track_hunt(items, state):
@@ -441,29 +462,29 @@ def stage1_dual_track_hunt(items, state):
     likes = "\n".join(f"- {x}" for x in state["taste"]["likes"][-15:]) or "（尚無）"
     dislikes = "\n".join(f"- {x}" for x in state["taste"]["dislikes"][-15:]) or "（尚無）"
 
-    prompt = f"""你是「雙軌制全網重磅情報獵人」，替台灣年輕觀眾挑出一天約 3～6 則「一看就想點開、甚至想分享給朋友」的精選事件（達 8.0～10 分才放行，若全都很平淡則回傳 []）。
+    prompt = f"""你是「雙軌制全網重磅情報獵人」，替台灣年輕觀眾挑出一天約 3～6 則「一看就想點開、甚至想分享給朋友」的精選事件（達 8.0～10 分才放行，若全都很平淡才回傳 []）。
 
-【觀眾親手調教的真實口味（最高優先權參考）】：
-- 觀眾按讚超愛（同類請加分）：
+【觀眾親手調教的真實口味（最高優先權）】：
+- 按讚超愛（同類加分）：
 {likes}
-- 觀眾嫌水封殺（同類請降分避開）：
+- 嫌水封殺（同類降分）：
 {dislikes}
 
-【👑 VIP 哨兵規則】：凡標記「👑VIP命中」的新聞，只要有實質新進展、重磅爆料、預告、開賣或搶票情報（非純水文或小修Bug），一律優先給 8.5 分以上放行！
+【👑 VIP 哨兵規則】：凡標記「👑VIP命中」的新聞，只要有實質新進展、重磅併購/爆料、預告、開賣、搶票或神作聯動（非純水文或小修Bug），一律優先給 8.5 分以上放行！
 
-【8.0～10 分白名單】：
-1. 3A 遊戲外洩／新作、超級大片續集與預告、台灣影城限量海報／IMAX特典／預售開搶。
-2. 台日韓高共鳴重大社會事件與社群炎上、台灣大事。
-3. 旗艦手機重磅發表／大外洩／大翻車、顛覆性 AI、馬斯克黑科技、NASA 太空任務。
-4. 頂流實況主／網紅狂舉（IShowSpeed、MrBeast 等）、巨星醜聞、天團解散。
-5. 真實熱度暴衝（台灣熱搜 20,000+、美日韓 100,000+）、跨站共振、HN 高分熱議。
+【8.0～10 分必搶白名單】：
+1. **矽谷巨頭與商業核彈**：馬斯克/SpaceX/Tesla/輝達/OpenAI/蘋果的世紀併購、重大醜聞、顛覆性 AI 突破、黑科技或 NASA 太空大任務。
+2. **遊戲與實況震撼**：GTA6、三角洲行動、魔物獵人、艾爾登法環、黑神話等大作外洩或重磅新作；Steam/Epic **3A 神作限免或破盤史低**；頂流實況主（IShowSpeed、MrBeast 等）破紀錄狂舉或大炎上。
+3. **影視動漫與搶票好康**：復仇者聯盟/漫威/大片續集預告、台灣影城限量海報/IMAX 特典開搶；《獵人/死神/咒術/芙莉蓮/無職/刀劍》等神作重大進度；YOASOBI 等日系頂流來台開唱；麥當勞/肯德基/熱門手遊的**破圈級超狂聯名或限量周邊**。
+4. **高 CP 手機與耳機**：POCO、Nothing Phone、旗艦手機、Sony/Soundcore 等重磅降噪或發燒耳機的正式發表、規格大外洩或台灣跳水神價。
+5. **台日韓高共鳴事件＆炸鍋黑馬**：台日韓社群炎上或震撼跨國社會案、台灣大事；Google 熱搜暴衝（台 20,000+／美日韓 100,000+）、跨站共振、HN 高分熱議。
 
-【過濾黑名單（給 7.5 分以下）】：遊戲小修 Bug、藝人單純開幕凍齡、例行財報與股價小波動、球賽比分、平庸中階機傳聞、無共鳴歐美地方小案。
+【過濾黑名單（給 7.5 分以下）】：遊戲修 Bug 小更新、一般日常優惠券/普通折價、平庸中階手機傳聞、藝人單純開幕凍齡、例行財報與小幅股價波動、球賽比分、無共鳴歐美地方小案。
 
-【已推播近期事件（嚴禁重複，除非有重大新進展或反轉）】：
+【已推播近期事件（嚴禁重複，除非出現重大反轉或新進展）】：
 {history}
 
-回傳嚴格 JSON 陣列（最多 {MAX_ALERTS_PER_RUN} 筆；未達 8.0 分回傳 []）：
+回傳嚴格 JSON 陣列（單次最多 {MAX_ALERTS_PER_RUN} 筆；未達 8.0 分回傳 []）：
 [{{"index": 編號整數, "score": 8.5, "track": "首發"或"炸鍋", "category": "簡短分類", "reason": "一句話爆點", "search_query": "3~5字核心關鍵字"}}]
 
 【候選清單】：
@@ -476,7 +497,7 @@ def stage1_dual_track_hunt(items, state):
 def stage2_storyteller(item, ctx, pick, is_trivia=False):
     src_text = ctx["full_text"] or "（無詳細全文，請僅依標題與真實常識背景解析，絕不編造細節）"
     mode_desc = "深夜防冷場「睡前長知識奇聞短片」" if is_trivia else f"「{pick.get('track', '首發')}軌」熱點科普說書"
-    vip_note = f"（👑 VIP 哨兵命中：{item['vip_hit']}，若屬連續話題請自然帶出前情提要）" if item.get("vip_hit") else ""
+    vip_note = f"（👑 VIP 哨兵命中：{item['vip_hit']}，請自然帶出前情提要）" if item.get("vip_hit") else ""
 
     prompt = f"""你是結合「老高說書魅力」與「百萬訂閱知識型短影音」風格的鬼才科普解說員。
 受眾是**完全沒背景知識的聰明小白**，請用 40 秒就能滑完的節奏，讓他秒懂全貌、覺得超扯超有趣、還順便長知識。
@@ -490,13 +511,13 @@ def stage2_storyteller(item, ctx, pick, is_trivia=False):
 
 【寫作規範】：
 1. 字數 **340～480 字**，繁體中文（台灣口語），零新聞稿官腔。
-2. **小白友善鐵則**：出現任何專有名詞、行話、作品設定或人物背景，立刻用「生活化神比喻」或大白話解釋。
+2. **小白友善鐵則**：出現任何專有名詞、行話、商業併購術語、硬體規格或作品設定，立刻用「生活化神比喻」或大白話解釋。
 3. 分成 4 段（段落間空一行，每段開頭用 1 個表情符號）：
    - 第一段（3秒鉤子）：反直覺事實、誇張對比或好奇提問開場。
-   - 第二段（小白補課）：當作讀者什麼都不知道，講清主角是誰、原本規則與最新進展（若是特典/搶票要點出重點）。
+   - 第二段（小白補課）：當作讀者什麼都不知道，講清主角是誰、原本規則與最新進展（若是特典/限免/搶票要點出重點）。
    - 第三段（趣味科普拆解）：用生活比喻講透背後原理、門道或全網炸鍋點，順便塞一個有趣小知識。
    - 第四段（記憶點收尾）：有後勁的吐槽或適合轉發跟朋友聊的看點。
-4. 嚴守事實，絕不杜撰假數字或假對話。
+4. 嚴守事實，絕不杜撰假數字、假價格或假對話。
 
 嚴格回傳 JSON 物件：
 {{"category": "{pick.get('category', '趣味科普')}", "headline": "24字以內吸睛短片式標題", "story": "完整內文（用 \\n\\n 分段，禁用 Markdown 符號）", "youtube_query": "最適合搜 YouTube 現場影片或科普解析的關鍵字"}}
@@ -519,8 +540,7 @@ def send_story_to_telegram(story_data, item, ctx, badge):
     markup = {"inline_keyboard": [btns]}
 
     full_text = f"<b>[{badge}・{html.escape(cat_raw)}] {html.escape(head_raw)}</b>\n\n{html.escape(story_raw)}"
-    img = ctx["image_url"]
-    msg_ids = []
+    img, msg_ids = ctx["image_url"], []
 
     if img:
         if len(full_text) <= 950:
@@ -554,12 +574,11 @@ def run_late_night_egg(state, seen_set):
     today_events = [e for e in state["sent_events"] if e.get("date_tw") == today_str]
     if len(today_events) >= 2:
         bullets = "\n".join(f"• <b>[{html.escape(e['category'])}]</b> {html.escape(e['headline'])}" for e in today_events[-8:])
-        reply_tg(f"🌙 <b>今日全知雷達必看回顧（{today_str}）</b>\n\n{bullets}\n\n💬 對哪一則好奇？直接往回滑回覆該卡片就能追問，或回「讚／水」幫我調教口味！")
+        reply_tg(f"🌙 <b>今日全知雷達必看回顧（{today_str}）</b>\n\n{bullets}\n\n💬 對哪一則好奇？直接回覆該卡片就能追問，或回「讚／水」調教口味！")
         state["last_night_egg_date"] = today_str
         print("[深夜回顧] 已發送今日精選回顧。")
         return
 
-    # 冷場日：啟動睡前科普彩蛋
     print("[深夜彩蛋] 今日偏安靜，啟動睡前冷知識搜尋...")
     trivia_items = fetch_feeds_parallel(TRIVIA_FEEDS, seen_set, [], max_hours=72)
     if not trivia_items:
@@ -595,7 +614,7 @@ def main():
 
     sent_count = 0
     if new_items:
-        batch = new_items[:240]
+        batch = new_items[:260]
         picks = stage1_dual_track_hunt(batch, state)
         print(f"[雙軌海選結果] {json.dumps(picks, ensure_ascii=False)}")
         used = set()
@@ -627,7 +646,7 @@ def main():
             state["seen_uids"].append(item["uid"])
 
     if is_first_run and sent_count == 0:
-        reply_tg("✅ 全知說書雷達（終極互動版）已啟動！支援回覆「讚／水」調教、直接回覆卡片追問，以及 <code>/vip</code> 哨兵管理。")
+        reply_tg("✅ 39 站終極客製版全知說書雷達已啟動！支援回覆「讚／水」調教、回覆卡片追問，以及 <code>/vip</code> 管理。")
 
     run_late_night_egg(state, set(state["seen_uids"]))
     save_state(state)
