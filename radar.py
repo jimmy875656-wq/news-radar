@@ -350,7 +350,7 @@ def call_gemini_json(prompt):
         "generationConfig": {"responseMimeType": "application/json"},
     }
     base_url = "https://generativelanguage.googleapis.com/v1beta/models"
-    models = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    models = [("gemini-3.8-flash", 45), ("gemini-3.5-flash-lite", 60)]
 
     def parse_resp(resp_json):
         parts = resp_json["candidates"][0]["content"]["parts"]
@@ -361,26 +361,36 @@ def call_gemini_json(prompt):
         return json.loads(raw)
 
     last_error = ""
-    for model in models:
+    for model, wait_sec in models:
         url = f"{base_url}/{model}:generateContent?key={GEMINI_API_KEY}"
-        resp = requests.post(url, json=payload, timeout=55)
-        if resp.status_code == 200:
-            print(f"[AI 連線成功] {model}")
-            return parse_resp(resp.json())
-        last_error = f"{model} -> HTTP {resp.status_code}: {resp.text[:250]}"
+        try:
+            resp = requests.post(url, json=payload, timeout=wait_sec)
+            if resp.status_code == 200:
+                print(f"[AI 連線成功] {model}")
+                return parse_resp(resp.json())
+            last_error = f"{model} -> HTTP {resp.status_code}: {resp.text[:250]}"
+        except Exception as e:
+            last_error = f"{model} -> 逾時或異常: {e}"
         print(f"[嘗試失敗] {last_error}")
 
-    list_resp = requests.get(f"{base_url}?key={GEMINI_API_KEY}", timeout=20)
-    if list_resp.status_code == 200:
-        for m in list_resp.json().get("models", []):
-            name = m.get("name", "").replace("models/", "")
-            methods = m.get("supportedGenerationMethods", [])
-            if "flash" in name.lower() and "generateContent" in methods and name not in models:
-                url = f"{base_url}/{name}:generateContent?key={GEMINI_API_KEY}"
-                resp = requests.post(url, json=payload, timeout=55)
-                if resp.status_code == 200:
-                    print(f"[AI 自動匹配成功] {name}")
-                    return parse_resp(resp.json())
+    try:
+        list_resp = requests.get(f"{base_url}?key={GEMINI_API_KEY}", timeout=20)
+        if list_resp.status_code == 200:
+            tried = {m for m, _ in models}
+            for m in list_resp.json().get("models", []):
+                name = m.get("name", "").replace("models/", "")
+                methods = m.get("supportedGenerationMethods", [])
+                if "flash" in name.lower() and "generateContent" in methods and name not in tried:
+                    url = f"{base_url}/{name}:generateContent?key={GEMINI_API_KEY}"
+                    try:
+                        resp = requests.post(url, json=payload, timeout=60)
+                        if resp.status_code == 200:
+                            print(f"[AI 自動匹配成功] {name}")
+                            return parse_resp(resp.json())
+                    except Exception as e:
+                        last_error = f"{name} -> 逾時或異常: {e}"
+    except Exception as e:
+        last_error = f"模型清單查詢失敗: {e}"
 
     raise RuntimeError(f"Gemini API 連線失敗：{last_error}")
 
