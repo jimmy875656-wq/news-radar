@@ -14,6 +14,10 @@ import feedparser
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
 TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip()
+GAS_WEBHOOK_URL = os.environ.get(
+    "GAS_WEBHOOK_URL",
+    "https://script.google.com/macros/s/AKfycbwMfe27gc5-gWK9Y-w7n-fLuoGwLLujlvB3P43bMVcVmeQiW9qjZw0gmAPE5cYbs_ek/exec",
+).strip()
 
 SEEN_FILE = "seen.json"
 MAX_AGE_HOURS = 24
@@ -241,7 +245,7 @@ def fetch_extra_coverage(query):
                 continue
             for e in feedparser.parse(resp.content).entries[:3]:
                 if e.get("title"):
-                    snippets.append(f"- {e['title'].strip()}：{strip_html(e.get('summary', ''))[:200]}")
+                    snippets.append(f"- {e['title'].strip()}：{strip_html(e.get('summary', ''))[:220]}")
             if len(snippets) >= 3:
                 break
         except Exception:
@@ -267,7 +271,7 @@ def fetch_article_context(item, search_query=""):
                     ctx["youtube_url"] = find_youtube_url(page)
                 p = ParagraphExtractor()
                 p.feed(page)
-                body = "\n".join(p.paragraphs)[:3000]
+                body = "\n".join(p.paragraphs)[:3500]
                 if len(body) > len(ctx["full_text"]):
                     ctx["full_text"] = body
         except Exception as e:
@@ -317,12 +321,55 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False, indent=2)
 
 
+def sync_from_gas(state):
+    if not GAS_WEBHOOK_URL:
+        return
+    try:
+        r = requests.post(
+            GAS_WEBHOOK_URL,
+            json={"action": "pull_state", "secret": TELEGRAM_TOKEN[:16]},
+            timeout=15,
+        )
+        if r.status_code != 200:
+            print(f"[GAS 同步略過] HTTP {r.status_code}")
+            return
+        g = r.json()
+        if isinstance(g.get("vip_watchlist"), list) and g["vip_watchlist"]:
+            state["vip_watchlist"] = g["vip_watchlist"]
+        for k in ("likes", "dislikes"):
+            for item in g.get(k) or []:
+                if item not in state["taste"][k]:
+                    state["taste"][k].append(item)
+        print(f"[GAS 同步成功] VIP {len(state['vip_watchlist'])} 組 / 偏好 {len(state['taste']['likes'])}+{len(state['taste']['dislikes'])}")
+    except Exception as e:
+        print(f"[GAS 同步略過] {e}")
+
+
+def push_event_to_gas(event_obj):
+    if not GAS_WEBHOOK_URL:
+        return
+    try:
+        requests.post(
+            GAS_WEBHOOK_URL,
+            json={"action": "push_event", "secret": TELEGRAM_TOKEN[:16], "event": event_obj},
+            timeout=15,
+        )
+    except Exception as e:
+        print(f"[GAS 回寫事件略過] {e}")
+
+
 def call_gemini(prompt, expect_json=True):
     payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
     if expect_json:
         payload["generationConfig"] = {"responseMimeType": "application/json"}
     base_url = "https://generativelanguage.googleapis.com/v1beta/models"
-    models = [("gemini-3.8-flash", 45), ("gemini-3.5-flash-lite", 60)]
+    models = [
+        ("gemini-3.8-flash", 45),
+        ("gemini-3.7-flash", 45),
+        ("gemini-3.5-flash", 45),
+        ("gemini-3.5-flash-lite", 60),
+        ("gemini-3-flash", 60),
+    ]
 
     def extract(rj):
         parts = rj["candidates"][0]["content"]["parts"]
@@ -350,9 +397,14 @@ def call_gemini(prompt, expect_json=True):
         lr = requests.get(f"{base_url}?key={GEMINI_API_KEY}", timeout=20)
         if lr.status_code == 200:
             tried = {m for m, _ in models}
-            for m in lr.json().get("models", []):
-                name = m.get("name", "").replace("models/", "")
-                if "flash" in name.lower() and "generateContent" in m.get("supportedGenerationMethods", []) and name not in tried:
+            cands = [
+                m.get("name", "").replace("models/", "")
+                for m in lr.json().get("models", [])
+                if "flash" in m.get("name", "").lower() and "generateContent" in m.get("supportedGenerationMethods", [])
+            ]
+            cands.sort(key=lambda n: not n.startswith("gemini-3"))
+            for name in cands:
+                if name not in tried:
                     r = requests.post(f"{base_url}/{name}:generateContent?key={GEMINI_API_KEY}", json=payload, timeout=60)
                     if r.status_code == 200:
                         print(f"[AI 自動匹配成功] {name}")
@@ -374,8 +426,9 @@ def reply_tg(text, reply_to_id=None):
 
 
 def answer_followup(question, context_text):
-    prompt = f"""你是「老高說書＋小白科普短片」風格的私人知識顧問。
-請用繁體中文（台灣口語）、零官腔、生動好懂的方式直接回答用戶的追問（250～450字，若有專有名詞請用生活比喻；如果用戶要求濃縮分享給朋友，請直接給出好複製的短文案）。不要使用 Markdown 星號或井字號。
+    prompt = f"""你是極簡硬核的私人情報與知識分析員。
+【絕對禁令】：嚴禁打招呼、自稱（如老高、顧問、AI）、收播道別或農場浮誇詞。第一句直接切入問題核心。
+【輸出要求】：繁體中文（台灣用語），320～500字，邏輯嚴謹、資訊密度高。遇到專有名詞或底層機制用精準大白話講透；最後一段務必給出「實際可執行的建議或提前準備方向」。不要使用 Markdown 星號或井字號。
 
 【原本的新聞／卡片脈絡】：
 {context_text or "（用戶直接發問，未指定特定新聞）"}
@@ -387,6 +440,9 @@ def answer_followup(question, context_text):
 
 
 def process_telegram_interactions(state):
+    if GAS_WEBHOOK_URL:
+        sync_from_gas(state)
+        return
     try:
         resp = send_tg("getUpdates", {"offset": state.get("last_update_id", 0) + 1, "timeout": 1, "allowed_updates": ["message"]})
         if resp.status_code != 200:
@@ -407,23 +463,23 @@ def process_telegram_interactions(state):
 
         if text == "/vip":
             vips = "、".join(state["vip_watchlist"]) or "（目前空白）"
-            reply_tg(f"👑 <b>目前 VIP 追蹤哨兵（共 {len(state['vip_watchlist'])} 組）：</b>\n{html.escape(vips)}\n\n新增：<code>/vip +關鍵字</code>\n移除：<code>/vip -關鍵字</code>", msg_id)
+            reply_tg(f"👑 <b>目前 VIP 哨兵（{len(state['vip_watchlist'])} 組）：</b>\n{html.escape(vips)}\n\n新增：<code>/vip +關鍵字</code>｜移除：<code>/vip -關鍵字</code>", msg_id)
             continue
         if text.startswith("/vip +") or text.startswith("追蹤 "):
             kw = text.split("+", 1)[1].strip() if text.startswith("/vip +") else text[3:].strip()
             if kw and kw.lower() not in {x.lower() for x in state["vip_watchlist"]}:
                 state["vip_watchlist"].append(kw)
-                reply_tg(f"👑 已將「<b>{html.escape(kw)}</b>」加入 VIP 哨兵！", msg_id)
+                reply_tg(f"👑 已加入 VIP：<b>{html.escape(kw)}</b>", msg_id)
             continue
         if text.startswith("/vip -") or text.startswith("取消追蹤 "):
             kw = text.split("-", 1)[1].strip() if text.startswith("/vip -") else text[5:].strip()
             state["vip_watchlist"] = [x for x in state["vip_watchlist"] if x.lower() != kw.lower()]
-            reply_tg(f"🗑️ 已將「<b>{html.escape(kw)}</b>」移出 VIP 哨兵。", msg_id)
+            reply_tg(f"🗑️ 已移除 VIP：<b>{html.escape(kw)}</b>", msg_id)
             continue
         if text == "/taste":
             likes = "\n".join(f"👍 {x}" for x in state["taste"]["likes"][-10:]) or "（尚無）"
             dislikes = "\n".join(f"👎 {x}" for x in state["taste"]["dislikes"][-10:]) or "（尚無）"
-            reply_tg(f"🧠 <b>AI 目前學到的你的口味：</b>\n\n<b>超愛題材：</b>\n{html.escape(likes)}\n\n<b>少推題材：</b>\n{html.escape(dislikes)}", msg_id)
+            reply_tg(f"🧠 <b>口味紀錄：</b>\n\n<b>高分偏好：</b>\n{html.escape(likes)}\n\n<b>降分排除：</b>\n{html.escape(dislikes)}", msg_id)
             continue
 
         rep = msg.get("reply_to_message")
@@ -434,19 +490,19 @@ def process_telegram_interactions(state):
             if text in LIKE_WORDS:
                 if title_tag not in state["taste"]["likes"]:
                     state["taste"]["likes"].append(title_tag)
-                reply_tg(f"👍 收到！已記住你愛這類題材：\n<b>{html.escape(title_tag)}</b>", msg_id)
+                reply_tg(f"👍 已調高同類權重：<b>{html.escape(title_tag)}</b>", msg_id)
                 continue
             if text in DISLIKE_WORDS:
                 if title_tag not in state["taste"]["dislikes"]:
                     state["taste"]["dislikes"].append(title_tag)
-                reply_tg(f"🗑️ 收到！以後會幫你擋掉這類內容：\n<b>{html.escape(title_tag)}</b>", msg_id)
+                reply_tg(f"🗑️ 已調低同類權重：<b>{html.escape(title_tag)}</b>", msg_id)
                 continue
             ctx_text = f"{title_tag}\n{matched.get('context', '')}" if matched else (rep.get("text") or rep.get("caption") or "")
-            reply_tg(f"💡 <b>深入解答：</b>\n\n{html.escape(answer_followup(text, ctx_text))}", msg_id)
+            reply_tg(html.escape(answer_followup(text, ctx_text)), msg_id)
             continue
 
         if not text.startswith("/"):
-            reply_tg(f"💬 {html.escape(answer_followup(text, ''))}", msg_id)
+            reply_tg(html.escape(answer_followup(text, "")), msg_id)
 
 
 def stage1_dual_track_hunt(items, state):
@@ -462,30 +518,30 @@ def stage1_dual_track_hunt(items, state):
     likes = "\n".join(f"- {x}" for x in state["taste"]["likes"][-15:]) or "（尚無）"
     dislikes = "\n".join(f"- {x}" for x in state["taste"]["dislikes"][-15:]) or "（尚無）"
 
-    prompt = f"""你是「雙軌制全網重磅情報獵人」，替台灣年輕觀眾挑出一天約 3～6 則「一看就想點開、甚至想分享給朋友」的精選事件（達 8.0～10 分才放行，若全都很平淡才回傳 []）。
+    prompt = f"""你是「雙軌制全網重磅情報獵人」，替台灣關注科技、遊戲、影視與國際大事的用戶篩選高訊噪比事件（達 8.0～10 分才放行，若全都很平淡回傳 []）。
 
-【觀眾親手調教的真實口味（最高優先權）】：
-- 按讚超愛（同類加分）：
+【用戶調教的真實口味（最高優先權）】：
+- 高分偏好（同類加分）：
 {likes}
-- 嫌水封殺（同類降分）：
+- 降分排除（同類降分）：
 {dislikes}
 
-【👑 VIP 哨兵規則】：凡標記「👑VIP命中」的新聞，只要有實質新進展、重磅併購/爆料、預告、開賣、搶票或神作聯動（非純水文或小修Bug），一律優先給 8.5 分以上放行！
+【👑 VIP 哨兵規則】：凡標記「👑VIP命中」的新聞，只要有實質新進展、重磅併購/爆料、預告、開賣、搶票或合作（非純水文或小修Bug），優先給 8.5 分以上放行。
 
 【8.0～10 分必搶白名單】：
-1. **矽谷巨頭與商業核彈**：馬斯克/SpaceX/Tesla/輝達/OpenAI/蘋果的世紀併購、重大醜聞、顛覆性 AI 突破、黑科技或 NASA 太空大任務。
-2. **遊戲與實況震撼**：GTA6、三角洲行動、魔物獵人、艾爾登法環、黑神話等大作外洩或重磅新作；Steam/Epic **3A 神作限免或破盤史低**；頂流實況主（IShowSpeed、MrBeast 等）破紀錄狂舉或大炎上。
-3. **影視動漫與搶票好康**：復仇者聯盟/漫威/大片續集預告、台灣影城限量海報/IMAX 特典開搶；《獵人/死神/咒術/芙莉蓮/無職/刀劍》等神作重大進度；YOASOBI 等日系頂流來台開唱；麥當勞/肯德基/熱門手遊的**破圈級超狂聯名或限量周邊**。
-4. **高 CP 手機與耳機**：POCO、Nothing Phone、旗艦手機、Sony/Soundcore 等重磅降噪或發燒耳機的正式發表、規格大外洩或台灣跳水神價。
-5. **台日韓高共鳴事件＆炸鍋黑馬**：台日韓社群炎上或震撼跨國社會案、台灣大事；Google 熱搜暴衝（台 20,000+／美日韓 100,000+）、跨站共振、HN 高分熱議。
+1. **矽谷巨頭與商業變局**：馬斯克/SpaceX/Tesla/輝達/OpenAI/Anthropic/蘋果的重大併購、產品發表、AI 實質突破、監管衝突、黑科技或 NASA 太空任務。
+2. **遊戲與實況重磅**：GTA6、三角洲行動、魔物獵人、艾爾登法環、黑神話等大作外洩或正式消息；Steam/Epic **3A 限免或史低價**；頂流實況主（IShowSpeed、MrBeast 等）重大事件。
+3. **影視動漫與搶票情報**：復仇者聯盟/漫威/大片續集預告、台灣影城限量海報/IMAX 特典開搶；《獵人/死神/咒術/芙莉蓮/無職/刀劍》等重大進度；YOASOBI 等日系頂流來台開唱；麥當勞/肯德基/熱門手遊的大型聯名或限量周邊。
+4. **高 CP 手機與耳機**：POCO、Nothing Phone、旗艦手機、Sony/Soundcore 等重磅降噪或發燒耳機的正式發表、規格確認或台灣跳水價。
+5. **台日韓高影響事件＆熱度暴衝**：台日韓重大社會／科技事件；Google 熱搜暴衝（台 20,000+／美日韓 100,000+）、跨站共振、HN 高分熱議。
 
-【過濾黑名單（給 7.5 分以下）】：遊戲修 Bug 小更新、一般日常優惠券/普通折價、平庸中階手機傳聞、藝人單純開幕凍齡、例行財報與小幅股價波動、球賽比分、無共鳴歐美地方小案。
+【過濾黑名單（給 7.5 分以下）】：遊戲小修 Bug 更新、普通折價券、無依據中階機謠言、藝人日常花邊、例行財報與小幅股價波動、球賽比分、無共鳴歐美地方小案。
 
 【已推播近期事件（嚴禁重複，除非出現重大反轉或新進展）】：
 {history}
 
 回傳嚴格 JSON 陣列（單次最多 {MAX_ALERTS_PER_RUN} 筆；未達 8.0 分回傳 []）：
-[{{"index": 編號整數, "score": 8.5, "track": "首發"或"炸鍋", "category": "簡短分類", "reason": "一句話爆點", "search_query": "3~5字核心關鍵字"}}]
+[{{"index": 編號整數, "score": 8.5, "track": "首發"或"炸鍋", "category": "2~4字分類", "reason": "一句話核心重點", "search_query": "3~5字核心關鍵字"}}]
 
 【候選清單】：
 {chr(10).join(lines)}
@@ -495,12 +551,12 @@ def stage1_dual_track_hunt(items, state):
 
 
 def stage2_storyteller(item, ctx, pick, is_trivia=False):
-    src_text = ctx["full_text"] or "（無詳細全文，請僅依標題與真實常識背景解析，絕不編造細節）"
-    mode_desc = "深夜防冷場「睡前長知識奇聞短片」" if is_trivia else f"「{pick.get('track', '首發')}軌」熱點科普說書"
-    vip_note = f"（👑 VIP 哨兵命中：{item['vip_hit']}，請自然帶出前情提要）" if item.get("vip_hit") else ""
+    src_text = ctx["full_text"] or "（無詳細全文，請僅依標題與確鑿公開背景解析，絕不編造細節或誇大規格）"
+    mode_desc = "深夜硬核科學／技術冷知識拆解" if is_trivia else f"「{pick.get('track', '首發')}軌」硬核情報簡報"
+    vip_note = f"（👑 VIP 哨兵命中：{item['vip_hit']}，請明確點出跟該追蹤對象的關聯與最新進度）" if item.get("vip_hit") else ""
 
-    prompt = f"""你是結合「老高說書魅力」與「百萬訂閱知識型短影音」風格的鬼才科普解說員。
-受眾是**完全沒背景知識的聰明小白**，請用 40 秒就能滑完的節奏，讓他秒懂全貌、覺得超扯超有趣、還順便長知識。
+    prompt = f"""你是極簡硬核的科技與國際情報分析員，使用繁體中文（台灣用語）。
+第一句直接切入事件核心，語氣冷靜、客觀、邏輯嚴謹、資訊密度高。
 
 素材資訊（{mode_desc} {vip_note}）：
 - 標題：{item['title']}
@@ -509,18 +565,20 @@ def stage2_storyteller(item, ctx, pick, is_trivia=False):
 - 多方內文：
 {src_text}
 
-【寫作規範】：
-1. 字數 **340～480 字**，繁體中文（台灣口語），零新聞稿官腔。
-2. **小白友善鐵則**：出現任何專有名詞、行話、商業併購術語、硬體規格或作品設定，立刻用「生活化神比喻」或大白話解釋。
-3. 分成 4 段（段落間空一行，每段開頭用 1 個表情符號）：
-   - 第一段（3秒鉤子）：反直覺事實、誇張對比或好奇提問開場。
-   - 第二段（小白補課）：當作讀者什麼都不知道，講清主角是誰、原本規則與最新進展（若是特典/限免/搶票要點出重點）。
-   - 第三段（趣味科普拆解）：用生活比喻講透背後原理、門道或全網炸鍋點，順便塞一個有趣小知識。
-   - 第四段（記憶點收尾）：有後勁的吐槽或適合轉發跟朋友聊的看點。
-4. 嚴守事實，絕不杜撰假數字、假價格或假對話。
+【絕對禁令】：
+1. 嚴禁農場與情緒字眼：如「太扯、誇張、放大絕、地表最強、震撼、神作、史詩級、全知全能、賈維斯、瘋了」。
+2. 嚴禁說書人口癖、打招呼與收尾：如「想像一下、各位、千萬別覺得、科幻電影成真、全面上線啦、掰掰」。
+3. 嚴禁腦補或誇大原文沒寫的功能（例如把需手動授權的功能寫成「偷偷連動」，把需定期回連手機的功能吹成「完全不用帶手機」）。
+4. 嚴守事實，絕不杜撰假數字、假價格或假規格；原文沒提到的細節就不要亂補。
+5. 嚴禁使用 Markdown 星號（*）或井字號（#）。
+
+【寫作結構（總計 260～380 字，分成 3 段，段落間空一行）】：
+📌 第一段（核心事實與規格）：講清誰發布／發生了什麼、適用對象（免費／付費／地區／時間）、核心功能或關鍵數據，以及產業脈絡（如是否搶先競爭對手）。
+⚠️ 第二段（硬限制、門檻與底層機制）：優先抓出原文提到的系統門檻、硬體需求、使用限制、唯讀／權限前提或潛在坑點；若原文未提限制，則冷靜拆解背後的技術瓶頸、商業動機或競爭現況。遇到專有名詞用一句大白話或精準生活類比講透，絕不無腦吹捧。
+🎯 第三段（實戰判斷／行動建議）：一句話講清對台灣一般用戶或關注者的實質影響，並給出明確動作（例如：該更新什麼、先檢查哪項權限、搶票／領取截止點、繼續觀望或避雷）。
 
 嚴格回傳 JSON 物件：
-{{"category": "{pick.get('category', '趣味科普')}", "headline": "24字以內吸睛短片式標題", "story": "完整內文（用 \\n\\n 分段，禁用 Markdown 符號）", "youtube_query": "最適合搜 YouTube 現場影片或科普解析的關鍵字"}}
+{{"category": "{pick.get('category', '硬核簡報')}", "headline": "26字以內事實型標題（主體＋關鍵動作＋重點，禁用驚嘆號與農場詞）", "story": "完整三段內文（用 \\n\\n 分段，禁用 Markdown 符號）", "youtube_query": "最適合搜 YouTube 官方影片或深度解析的關鍵字"}}
 """
     res = call_gemini(prompt, expect_json=True)
     return res if isinstance(res, dict) else {}
@@ -549,7 +607,7 @@ def send_story_to_telegram(story_data, item, ctx, badge):
                 msg_ids.append(r.json()["result"]["message_id"])
                 return cat_raw, head_raw, story_raw, msg_ids
         else:
-            pr = send_tg("sendPhoto", {"chat_id": TELEGRAM_CHAT_ID, "photo": img, "caption": f"<b>[{badge}・{html.escape(cat_raw)}] {html.escape(head_raw)}</b>\n👇 深度科普看下方", "parse_mode": "HTML"})
+            pr = send_tg("sendPhoto", {"chat_id": TELEGRAM_CHAT_ID, "photo": img, "caption": f"<b>[{badge}・{html.escape(cat_raw)}] {html.escape(head_raw)}</b>\n👇 完整拆解見下方", "parse_mode": "HTML"})
             if pr.status_code == 200:
                 msg_ids.append(pr.json()["result"]["message_id"])
                 mr = send_tg("sendMessage", {"chat_id": TELEGRAM_CHAT_ID, "text": html.escape(story_raw), "parse_mode": "HTML", "disable_web_page_preview": True, "reply_markup": markup})
@@ -574,17 +632,20 @@ def run_late_night_egg(state, seen_set):
     today_events = [e for e in state["sent_events"] if e.get("date_tw") == today_str]
     if len(today_events) >= 2:
         bullets = "\n".join(f"• <b>[{html.escape(e['category'])}]</b> {html.escape(e['headline'])}" for e in today_events[-8:])
-        reply_tg(f"🌙 <b>今日全知雷達必看回顧（{today_str}）</b>\n\n{bullets}\n\n💬 對哪一則好奇？直接回覆該卡片就能追問，或回「讚／水」調教口味！")
+        reply_tg(f"🌙 <b>今日情報簡報彙整（{today_str}）</b>\n\n{bullets}\n\n💬 回覆任一卡片可直接追問細節，或回「讚／水」調整權重。")
         state["last_night_egg_date"] = today_str
-        print("[深夜回顧] 已發送今日精選回顧。")
+        print("[深夜回顧] 已發送今日彙整。")
         return
 
-    print("[深夜彩蛋] 今日偏安靜，啟動睡前冷知識搜尋...")
+    print("[深夜彩蛋] 今日偏安靜，啟動硬核科學／技術知性選題...")
     trivia_items = fetch_feeds_parallel(TRIVIA_FEEDS, seen_set, [], max_hours=72)
     if not trivia_items:
         return
     listing = "\n".join(f"{i}. [{it['source']}] {it['title']}" for i, it in enumerate(trivia_items[:20]))
-    pick = call_gemini(f"從以下科學／奇聞文章中，挑出「最酷、最顛覆常識、最像老高會講的宇宙／科技／奇趣題材」1篇，回傳JSON物件：{{\"index\":整數,\"category\":\"睡前長知識\",\"reason\":\"為何有趣\"}}\n\n{listing}", expect_json=True)
+    pick = call_gemini(
+        f"從以下科學／技術文章中，挑出最具反直覺機制、實質研究突破或硬核知識價值的 1 篇（避開無營養標題黨），回傳JSON物件：{{\"index\":整數,\"category\":\"硬核新知\",\"reason\":\"核心機制或突破點\"}}\n\n{listing}",
+        expect_json=True,
+    )
     if not isinstance(pick, dict):
         return
     idx = int(pick.get("index", -1))
@@ -594,14 +655,16 @@ def run_late_night_egg(state, seen_set):
     ctx = fetch_article_context(item)
     story = stage2_storyteller(item, ctx, pick, is_trivia=True)
     if story.get("story"):
-        cat, head, body, mids = send_story_to_telegram(story, item, ctx, "🌙 深夜彩蛋")
-        state["sent_events"].append({
+        cat, head, body, mids = send_story_to_telegram(story, item, ctx, "🌙 深夜新知")
+        ev = {
             "ts": int(time.time()), "date_tw": today_str, "category": cat,
-            "headline": head, "summary": body[:120], "context": body[:700], "msg_ids": mids,
-        })
+            "headline": head, "summary": body[:120], "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
+        }
+        state["sent_events"].append(ev)
+        push_event_to_gas(ev)
         state["seen_uids"].append(item["uid"])
         state["last_night_egg_date"] = today_str
-        print(f"[深夜彩蛋] 已推播：{head}")
+        print(f"[深夜新知] 已推播：{head}")
 
 
 def main():
@@ -635,10 +698,12 @@ def main():
                 continue
             badge = "👑 VIP 哨兵" if item.get("vip_hit") else ("⚡ 搶先情報" if pick.get("track") == "首發" else "🔥 全網炸鍋")
             cat, head, body, mids = send_story_to_telegram(story, item, ctx, badge)
-            state["sent_events"].append({
+            ev = {
                 "ts": int(time.time()), "date_tw": today_str, "category": cat,
                 "headline": head, "summary": body[:120], "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
-            })
+            }
+            state["sent_events"].append(ev)
+            push_event_to_gas(ev)
             sent_count += 1
             print(f"[已推播-{badge}] ({score}分) {head}")
 
@@ -646,11 +711,11 @@ def main():
             state["seen_uids"].append(item["uid"])
 
     if is_first_run and sent_count == 0:
-        reply_tg("✅ 39 站終極客製版全知說書雷達已啟動！支援回覆「讚／水」調教、回覆卡片追問，以及 <code>/vip</code> 管理。")
+        reply_tg("✅ 39 站硬核情報雷達已啟動。支援回覆「讚／水」調教權重、回覆卡片追問，以及 <code>/vip</code> 管理。")
 
     run_late_night_egg(state, set(state["seen_uids"]))
     save_state(state)
-    print(f"本次掃描 {len(new_items)} 則新訊，推播 {sent_count} 則說書。")
+    print(f"本次掃描 {len(new_items)} 則新訊，推播 {sent_count} 則簡報。")
 
 
 if __name__ == "__main__":
