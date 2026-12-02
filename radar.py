@@ -20,10 +20,10 @@ GAS_WEBHOOK_URL = os.environ.get(
 ).strip()
 
 SEEN_FILE = "seen.json"
-MAX_AGE_HOURS = 18
+MAX_AGE_HOURS = 8
 EVENT_MEMORY_HOURS = 72
-MIN_HYPE_SCORE = 8.0
-MAX_ALERTS_PER_RUN = 5
+MIN_HYPE_SCORE = 8.4
+MAX_ALERTS_PER_RUN = 1
 VIP_SEED_VER = 3
 TW_TZ = timezone(timedelta(hours=8))
 
@@ -35,16 +35,14 @@ DEFAULT_VIP_WATCHLIST = [
     "POCO", "Nothing Phone", "IShowSpeed", "MrBeast",
 ]
 
-# 過於泛用、容易把二手舊聞強制保送的詞（自動忽略其 VIP 保送權）
 NOISY_VIP_WORDS = {"海報", "特典"}
 
 LIKE_WORDS = {"讚", "推", "喜歡", "超扯", "神", "有料", "+1", "👍", "🔥", "❤️"}
 DISLIKE_WORDS = {"水", "無聊", "爛", "不要", "別推", "太水", "-1", "👎", "🗑️"}
 
 # === 軌道零：PTT 即時爆文直連（台灣社群最速神經） ===
-# 格式：(名稱, 板名, 最低推數門檻, 往前翻頁數)
 PTT_BOARDS = [
-    ("PTT八卦爆文", "Gossiping", 50, 3),
+    ("PTT八卦爆文", "Gossiping", 55, 3),
     ("PTT希洽爆文", "C_Chat", 35, 3),
     ("PTT電影爆文", "movie", 25, 2),
 ]
@@ -115,6 +113,12 @@ TRIVIA_FEEDS = [
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 PTT_COOKIES = {"over18": "1"}
 
+STOP_BIGRAMS = {
+    "報導", "表示", "曝光", "公開", "消息", "最新", "今天", "今日", "美國", "台灣", "日本",
+    "官方", "發布", "宣布", "正式", "登場", "引發", "網友", "熱議", "新聞", "快訊", "時間",
+}
+STOP_EN = {"the", "and", "for", "with", "from", "that", "this", "new", "news", "ptt", "http", "https", "com", "www"}
+
 
 class ParagraphExtractor(HTMLParser):
     SKIP_TAGS = {"script", "style", "noscript", "header", "footer", "nav", "aside"}
@@ -147,6 +151,34 @@ class ParagraphExtractor(HTMLParser):
 
 def strip_html(raw):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))).strip()
+
+
+def extract_topic_tokens(text):
+    tokens = set()
+    for w in re.findall(r"[a-z0-9]{3,}", (text or "").lower()):
+        if w not in STOP_EN and not w.isdigit():
+            tokens.add(w)
+    for seg in re.findall(r"[\u4e00-\u9fff]{2,}", text or ""):
+        for i in range(len(seg) - 1):
+            bg = seg[i : i + 2]
+            if bg not in STOP_BIGRAMS:
+                tokens.add(bg)
+    return tokens
+
+
+def is_duplicate_topic(cand_text, past_texts):
+    cand_toks = extract_topic_tokens(cand_text)
+    if len(cand_toks) < 3:
+        return False
+    for past in past_texts:
+        past_toks = extract_topic_tokens(past)
+        if len(past_toks) < 3:
+            continue
+        shared = cand_toks & past_toks
+        ratio = len(shared) / min(len(cand_toks), len(past_toks))
+        if len(shared) >= 4 or (len(shared) >= 3 and ratio >= 0.30):
+            return True
+    return False
 
 
 def is_valid_image(url):
@@ -573,43 +605,48 @@ def stage1_dual_track_hunt(items, state):
     for i, it in enumerate(items):
         tags = [it["source"]]
         if it.get("vip_hit"):
-            tags.append(f"👑VIP命中:{it['vip_hit']}")
+            tags.append(f"👑VIP加權:{it['vip_hit']}")
         if it.get("traffic"):
             tags.append(f"熱度:{it['traffic']}")
         lines.append(f"{i}. [{' | '.join(tags)}] {it['title']}")
-    history = "\n".join(f"- [{e.get('category', '')}] {e.get('headline', '')}" for e in state["sent_events"][-50:]) or "（無）"
+
+    history = "\n".join(
+        f"- [{e.get('category', '')}] {e.get('headline', '')}（原標：{e.get('raw_title', '')[:30]}）"
+        for e in state["sent_events"][-50:]
+    ) or "（無）"
     likes = "\n".join(f"- {x}" for x in state["taste"]["likes"][-15:]) or "（尚無）"
     dislikes = "\n".join(f"- {x}" for x in state["taste"]["dislikes"][-15:]) or "（尚無）"
 
-    max_pick = MAX_ALERTS_PER_RUN + 3
-    prompt = f"""你是「三軌制極速情報獵人」，替台灣關注科技、遊戲、影視動漫與台灣即時大事的用戶篩選真正高訊噪比的一手情報。
-【寧缺勿濫鐵則】：只放行真正達到 8.0～10 分的重磅事件。如果本輪只有 1 則達標就只回傳 1 則，全都很平淡就回傳 []，嚴禁為了湊數量把普通新聞硬拉上 8.0 分。
+    prompt = f"""你是「極簡寧缺勿濫情報獵人」，替台灣關注科技、遊戲、影視動漫與台灣即時大事的用戶篩選真正值得立刻推播的頭條（達 {MIN_HYPE_SCORE}～10 分才放行）。
 
-【用戶調教的真實口味（最高優先權）】：
+【第一鐵則：絕不湊數、只取頭條】：
+- 本輪全網就算有 300 則新聞，也只挑出**最重磅的 1～2 則**；若全部都很平淡，直接回傳 `[]`！嚴禁為了填滿額度把普通新聞拉高分。
+
+【第二鐵則：同事件嚴格去重（單批＋跨批）】：
+- **同批去重**：同一事件（例如同一場黃仁勳聽證會、同一部動畫 PV、同一項產品發表）即使有 10 家媒體與 PTT 同時報導，**整批最多只能選 1 則最具代表性的一手來源**，其餘同事件報導一律給 0 分剔除！
+- **跨批去重**：凡是下方【已推播近期事件】已經報過的同一事件，任何其他媒體的補報、不同角度轉述或延遲翻譯，**一律給 5.0 分以下擋掉**，除非出現隔日全新場次或重大突發反轉。
+
+【用戶口味偏好】：
 - 高分偏好（同類加分）：
 {likes}
 - 降分排除（同類降分）：
 {dislikes}
 
-【時效鐵則（防慢半拍二手文）】：
-- 優先選「一手首發」來源（PTT 爆文、Comic Natalie、The Direct、巴哈 GNN、WSJ/TechCrunch/TheVerge）。
-- 若某篇中文媒體標題明顯是「幾天前早已公布的舊聞補報／二手翻譯」，即使命中 VIP 也請直接降到 7.0 分以下擋掉。
+【👑 VIP 加權規則】：標記「👑VIP加權」僅代表可酌情 +0.4 分，**絕不無條件保送**，一樣受「同事件去重」與「禁二手舊聞」限制。
 
-【👑 VIP 哨兵規則】：凡標記「👑VIP命中」且確實為「今日最新實質進展、爆料、預告、開賣或重磅公告」，優先給 8.5 分以上放行。
-
-【8.0～10 分必搶白名單】：
-1. **台灣突發大事與社群爆點**：PTT 八卦／希洽爆文涉及的台灣重大政治社會事件（如選票爭議、重大司法/食安/災害）、台灣遊戲圈或實況圈突發大事。
+【8.4～10 分必搶範圍】：
+1. **台灣突發大事與社群爆點**：PTT 八卦／希洽爆文涉及的台灣重大政治社會事件、台灣遊戲圈或實況圈突發大事。
 2. **矽谷巨頭與科技變局**：馬斯克/SpaceX/Tesla/輝達/OpenAI/Anthropic/蘋果的重大併購、產品發表、AI 實質突破、監管衝突或黑科技。
-3. **動漫、影視與重映特典**：熱門動畫新季 PV／定檔（如一拳超人、咒術、芙莉蓮、獵人、死神等）、經典動畫電影台灣重映（如聲之形等）、漫威／蜘蛛人等大片預告或爆料、台灣影城限量海報/IMAX 特典開搶、YOASOBI 等日音來台搶票。
+3. **動漫、影視與重映特典**：熱門動畫新季 PV／定檔、經典動畫電影台灣重映、漫威／蜘蛛人等大片預告或爆料、台灣影城限量特典開搶、YOASOBI 等日音來台搶票。
 4. **遊戲與高 CP 3C**：GTA6、三角洲行動、魔物獵人、艾爾登法環、黑神話等大作外洩或正式消息；Steam/Epic 3A 限免或史低；POCO、Nothing Phone、旗艦機與重磅降噪耳機發表或台灣跳水價。
-5. **跨站共振＆熱度暴衝**：Google 熱搜暴衝（台 20,000+／美日韓 100,000+）、HN 高分熱議、多站同時出現的重大事件。
+5. **跨站共振＆熱度暴衝**：Google 熱搜暴衝（台 20,000+／美日韓 100,000+）、HN 高分熱議。
 
-【過濾黑名單（給 7.5 分以下）】：PTT 純發洩廢文／純政治口水罵戰／角色生日賀文／無實質資訊的梗圖文、遊戲小修 Bug、普通折價券、藝人花邊、例行財報與小幅股價波動、球賽比分、無共鳴歐美地方小案。
+【過濾黑名單（給 7.0 分以下）】：PTT 純發洩廢文／純政治口水罵戰／角色生日賀文／梗圖文、幾天前舊聞的媒體補報、遊戲小修 Bug、普通折價券、藝人花邊、例行財報與小幅股價波動、球賽比分。
 
-【已推播近期事件（嚴禁重複，除非出現重大反轉或全新進展）】：
+【已推播近期事件（嚴禁重複同主題）】：
 {history}
 
-回傳嚴格 JSON 陣列（最多回傳 {max_pick} 筆，依重要性高到低排序；未達 8.0 分回傳 []）：
+回傳嚴格 JSON 陣列（最多回傳 2 筆不同主題；未達 {MIN_HYPE_SCORE} 分回傳 []）：
 [{{"index": 編號整數, "score": 8.8, "track": "首發"或"炸鍋", "category": "2~4字分類", "reason": "一句話核心重點", "search_query": "3~5字核心關鍵字"}}]
 
 【候選清單】：
@@ -689,7 +726,9 @@ def send_story_to_telegram(story_data, item, ctx, badge):
     return cat_raw, head_raw, story_raw, msg_ids
 
 
-def run_late_night_egg(state, seen_set):
+def run_late_night_egg(state, seen_set, sent_count_now):
+    if sent_count_now > 0:
+        return
     tw_now = datetime.now(TW_TZ)
     today_str = tw_now.strftime("%Y-%m-%d")
     if not ((tw_now.hour == 22 and tw_now.minute >= 15) or tw_now.hour == 23):
@@ -698,7 +737,7 @@ def run_late_night_egg(state, seen_set):
         return
 
     today_events = [e for e in state["sent_events"] if e.get("date_tw") == today_str]
-    if len(today_events) >= 2:
+    if len(today_events) >= 3:
         bullets = "\n".join(f"• <b>[{html.escape(e['category'])}]</b> {html.escape(e['headline'])}" for e in today_events[-8:])
         reply_tg(f"🌙 <b>今日情報簡報彙整（{today_str}）</b>\n\n{bullets}\n\n💬 回覆任一卡片可直接追問細節，或回「讚／水」調整權重。")
         state["last_night_egg_date"] = today_str
@@ -726,7 +765,8 @@ def run_late_night_egg(state, seen_set):
         cat, head, body, mids = send_story_to_telegram(story, item, ctx, "🌙 深夜新知")
         ev = {
             "ts": int(time.time()), "date_tw": today_str, "category": cat,
-            "headline": head, "summary": body[:120], "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
+            "headline": head, "raw_title": item["title"], "summary": body[:120],
+            "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
         }
         state["sent_events"].append(ev)
         push_event_to_gas(ev)
@@ -743,12 +783,16 @@ def main():
     today_str = datetime.now(TW_TZ).strftime("%Y-%m-%d")
     new_items = fetch_feeds_parallel(FEEDS, seen_set, state["vip_watchlist"], include_ptt=True)
 
+    recent_texts = [
+        f"{e.get('headline', '')} {e.get('raw_title', '')} {e.get('summary', '')}"
+        for e in state["sent_events"][-35:]
+    ]
+
     sent_count = 0
-    deferred_uids = set()
     if new_items:
-        batch = new_items[:320]
+        batch = new_items[:280]
         picks = stage1_dual_track_hunt(batch, state)
-        print(f"[三軌海選結果] {json.dumps(picks, ensure_ascii=False)}")
+        print(f"[海選結果] {json.dumps(picks, ensure_ascii=False)}")
 
         valid_picks = []
         used = set()
@@ -764,10 +808,12 @@ def main():
         valid_picks.sort(key=lambda x: (-x[0], 0 if batch[x[1]]["vip_hit"] else 1))
 
         for score, idx, pick in valid_picks:
-            item = batch[idx]
             if sent_count >= MAX_ALERTS_PER_RUN:
-                deferred_uids.add(item["uid"])
-                print(f"[保留待補發] ({score}分) {item['title'][:35]}")
+                break
+            item = batch[idx]
+            cand_sig = f"{item['title']} {pick.get('reason', '')}"
+            if is_duplicate_topic(cand_sig, recent_texts):
+                print(f"[同事件去重擋下] {item['title'][:40]}")
                 continue
 
             ctx = fetch_article_context(item, str(pick.get("search_query", "")).strip())
@@ -779,23 +825,24 @@ def main():
             cat, head, body, mids = send_story_to_telegram(story, item, ctx, badge)
             ev = {
                 "ts": int(time.time()), "date_tw": today_str, "category": cat,
-                "headline": head, "summary": body[:120], "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
+                "headline": head, "raw_title": item["title"], "summary": body[:120],
+                "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
             }
             state["sent_events"].append(ev)
+            recent_texts.append(f"{head} {item['title']} {body[:120]}")
             push_event_to_gas(ev)
             sent_count += 1
             print(f"[已推播-{badge}] ({score}分) {head}")
 
         for item in new_items:
-            if item["uid"] not in deferred_uids:
-                state["seen_uids"].append(item["uid"])
+            state["seen_uids"].append(item["uid"])
 
     if is_first_run and sent_count == 0:
-        reply_tg("✅ 三軌極速硬核情報雷達已啟動（含 PTT 爆文直連＋一手動漫美漫源）。支援回覆「讚／水」調教、回覆卡片追問與 <code>/vip</code> 管理。")
+        reply_tg("✅ 極速硬核情報雷達已啟動（單則即時推播＋同事件自動去重）。支援回覆「讚／水」調教、回覆卡片追問與 <code>/vip</code> 管理。")
 
-    run_late_night_egg(state, set(state["seen_uids"]))
+    run_late_night_egg(state, set(state["seen_uids"]), sent_count)
     save_state(state)
-    print(f"本次掃描 {len(new_items)} 則新訊，推播 {sent_count} 則簡報，保留 {len(deferred_uids)} 則待下輪補發。")
+    print(f"本次掃描 {len(new_items)} 則新訊，推播 {sent_count} 則簡報。")
 
 
 if __name__ == "__main__":
