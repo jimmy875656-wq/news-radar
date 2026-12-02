@@ -23,7 +23,7 @@ SEEN_FILE = "seen.json"
 MAX_AGE_HOURS = 18
 EVENT_MEMORY_HOURS = 72
 MIN_HYPE_SCORE = 8.0
-MAX_ALERTS_PER_RUN = 2
+MAX_ALERTS_PER_RUN = 5
 VIP_SEED_VER = 3
 TW_TZ = timezone(timedelta(hours=8))
 
@@ -69,7 +69,7 @@ FEEDS = [
     ("科技創投TechCrunch", "https://techcrunch.com/feed/", 10, "首發"),
     ("全球科技巨頭專線", f"https://news.google.com/rss/search?q={quote_plus('(馬斯克 OR Musk OR SpaceX OR Tesla OR 輝達 OR Nvidia OR OpenAI OR Anthropic OR 蘋果) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 8, "首發"),
 
-    # === 軌道一：日本動漫＆影視美漫一手直連（不再等台媒慢三天翻譯） ===
+    # === 軌道一：日本動漫＆影視美漫一手直連 ===
     ("巴哈GNN直連", "https://gnn.gamer.com.tw/rss.xml", 15, "首發"),
     ("日本ComicNatalie", "https://natalie.mu/comic/feed/news", 15, "首發"),
     ("日本動漫ANN", "https://www.animenewsnetwork.com/news/rss.xml?ann-edition=us", 8, "首發"),
@@ -231,7 +231,6 @@ def fetch_ptt_board(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
             if resp.status_code != 200:
                 return items, f"[PTT異常] {name} -> HTTP {resp.status_code}"
             page_html = resp.text
-            # 首頁截掉置底公告區
             body_html = page_html.split('<div class="r-list-sep">')[0] if page_idx == 0 else page_html
 
             for blk in body_html.split('<div class="r-ent">')[1:]:
@@ -260,7 +259,6 @@ def fetch_ptt_board(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
                 if title.startswith("Re:") and push_num < 80:
                     continue
 
-                # 從文章檔名 M.1764651234.A.xxx.html 精準判斷發文時間
                 ts_m = re.search(r"M\.(\d+)\.", href)
                 if ts_m and ((time.time() - int(ts_m.group(1))) / 3600) > max_hours:
                     continue
@@ -367,12 +365,10 @@ def extract_ptt_context(url):
         m = re.search(r'<div id="main-content"[^>]*>(.*?)</div>\s*(?:<div id="article-polling"|<script)', page, re.S)
         main_html = m.group(1) if m else page
 
-        # 拆出正文與推文
         parts = main_html.split("※ 發信站:")
         raw_body = re.sub(r'<div class="article-metaline.*?</div>\s*</div>', " ", parts[0], flags=re.S)
         body_text = strip_html(raw_body)[:2200]
 
-        # 擷取前 12 則有效推文幫助 AI 抓懂輿論與懶人包脈絡
         pushes = []
         for pm in re.finditer(r'<span class="f3 push-content">:\s*(.*?)</span>', main_html):
             ptxt = strip_html(pm.group(1))
@@ -586,7 +582,8 @@ def stage1_dual_track_hunt(items, state):
     dislikes = "\n".join(f"- {x}" for x in state["taste"]["dislikes"][-15:]) or "（尚無）"
 
     max_pick = MAX_ALERTS_PER_RUN + 3
-    prompt = f"""你是「三軌制極速情報獵人」，替台灣關注科技、遊戲、影視動漫與台灣即時大事的用戶篩選真正高訊噪比的一手情報（達 8.0～10 分才放行，若全都很平淡回傳 []）。
+    prompt = f"""你是「三軌制極速情報獵人」，替台灣關注科技、遊戲、影視動漫與台灣即時大事的用戶篩選真正高訊噪比的一手情報。
+【寧缺勿濫鐵則】：只放行真正達到 8.0～10 分的重磅事件。如果本輪只有 1 則達標就只回傳 1 則，全都很平淡就回傳 []，嚴禁為了湊數量把普通新聞硬拉上 8.0 分。
 
 【用戶調教的真實口味（最高優先權）】：
 - 高分偏好（同類加分）：
@@ -596,7 +593,7 @@ def stage1_dual_track_hunt(items, state):
 
 【時效鐵則（防慢半拍二手文）】：
 - 優先選「一手首發」來源（PTT 爆文、Comic Natalie、The Direct、巴哈 GNN、WSJ/TechCrunch/TheVerge）。
-- 若某篇中文媒體標題明顯是「幾天前早已公布的舊聞補報／二手翻譯」（例如柯南等早就公布的資訊被台媒慢幾天補寫），即使命中 VIP 也請直接降到 7.0 分以下擋掉！
+- 若某篇中文媒體標題明顯是「幾天前早已公布的舊聞補報／二手翻譯」，即使命中 VIP 也請直接降到 7.0 分以下擋掉。
 
 【👑 VIP 哨兵規則】：凡標記「👑VIP命中」且確實為「今日最新實質進展、爆料、預告、開賣或重磅公告」，優先給 8.5 分以上放行。
 
@@ -769,7 +766,6 @@ def main():
         for score, idx, pick in valid_picks:
             item = batch[idx]
             if sent_count >= MAX_ALERTS_PER_RUN:
-                # 保留高分遺珠給下一輪補發，不標記已讀
                 deferred_uids.add(item["uid"])
                 print(f"[保留待補發] ({score}分) {item['title'][:35]}")
                 continue
