@@ -20,9 +20,9 @@ GAS_WEBHOOK_URL = os.environ.get(
 ).strip()
 
 SEEN_FILE = "seen.json"
-MAX_AGE_HOURS = 8
+MAX_AGE_HOURS = 12
 EVENT_MEMORY_HOURS = 72
-MIN_HYPE_SCORE = 8.4
+MIN_HYPE_SCORE = 8.0
 MAX_ALERTS_PER_RUN = 1
 VIP_SEED_VER = 3
 TW_TZ = timezone(timedelta(hours=8))
@@ -69,7 +69,8 @@ FEEDS = [
 
     # === 軌道一：日本動漫＆影視美漫一手直連 ===
     ("巴哈GNN直連", "https://gnn.gamer.com.tw/rss.xml", 15, "首發"),
-    ("日本ComicNatalie", "https://natalie.mu/comic/feed/news", 15, "首發"),
+    ("日本AnimeAnime", "https://animeanime.jp/rss/index.rdf", 12, "首發"),
+    ("日本ComicNatalie", f"https://news.google.com/rss/search?q={quote_plus('site:natalie.mu/comic when:1d')}&hl=ja&gl=JP&ceid=JP:ja", 10, "首發"),
     ("日本動漫ANN", "https://www.animenewsnetwork.com/news/rss.xml?ann-edition=us", 8, "首發"),
     ("美漫爆料TheDirect", "https://thedirect.com/rss", 10, "首發"),
     ("美漫電影ComicBook", "https://comicbook.com/feed/", 10, "首發"),
@@ -116,6 +117,8 @@ PTT_COOKIES = {"over18": "1"}
 STOP_BIGRAMS = {
     "報導", "表示", "曝光", "公開", "消息", "最新", "今天", "今日", "美國", "台灣", "日本",
     "官方", "發布", "宣布", "正式", "登場", "引發", "網友", "熱議", "新聞", "快訊", "時間",
+    "動畫", "電影", "劇場", "場版", "預告", "上映", "人工", "工智", "智慧", "模型", "遊戲",
+    "手機", "推出", "發表", "系統", "平台", "公司", "市場", "確定", "預計", "曝光", "全新",
 }
 STOP_EN = {"the", "and", "for", "with", "from", "that", "this", "new", "news", "ptt", "http", "https", "com", "www"}
 
@@ -176,7 +179,7 @@ def is_duplicate_topic(cand_text, past_texts):
             continue
         shared = cand_toks & past_toks
         ratio = len(shared) / min(len(cand_toks), len(past_toks))
-        if len(shared) >= 4 or (len(shared) >= 3 and ratio >= 0.30):
+        if len(shared) >= 5 or (len(shared) >= 3 and ratio >= 0.40):
             return True
     return False
 
@@ -539,9 +542,9 @@ def call_gemini(prompt, expect_json=True):
         payload["generationConfig"] = {"responseMimeType": "application/json"}
     base_url = "https://generativelanguage.googleapis.com/v1beta/models"
     models = [
-        ("gemini-3.8-flash", 45),
-        ("gemini-3.7-flash", 45),
-        ("gemini-3.5-flash", 45),
+        ("gemini-3.8-flash", 75),
+        ("gemini-3.7-flash", 60),
+        ("gemini-3.5-flash", 60),
         ("gemini-3.5-flash-lite", 60),
         ("gemini-3-flash", 60),
     ]
@@ -612,42 +615,30 @@ def stage1_dual_track_hunt(items, state):
 
     history = "\n".join(
         f"- [{e.get('category', '')}] {e.get('headline', '')}（原標：{e.get('raw_title', '')[:30]}）"
-        for e in state["sent_events"][-50:]
+        for e in state["sent_events"][-35:]
     ) or "（無）"
     likes = "\n".join(f"- {x}" for x in state["taste"]["likes"][-15:]) or "（尚無）"
     dislikes = "\n".join(f"- {x}" for x in state["taste"]["dislikes"][-15:]) or "（尚無）"
 
-    prompt = f"""你是「極簡寧缺勿濫情報獵人」，替台灣關注科技、遊戲、影視動漫與台灣即時大事的用戶篩選真正值得立刻推播的頭條（達 {MIN_HYPE_SCORE}～10 分才放行）。
+    prompt = f"""你是台灣科技、遊戲、影視動漫與時事情報評審。請從候選清單中，強制選出本輪最具關注價值的 **前 3 則（必須是 3 個不同事件）**，並誠實給出 1.0～10.0 分（切勿回傳空陣列，由後端程式決定門檻）。
 
-【第一鐵則：絕不湊數、只取頭條】：
-- 本輪全網就算有 300 則新聞，也只挑出**最重磅的 1～2 則**；若全部都很平淡，直接回傳 `[]`！嚴禁為了填滿額度把普通新聞拉高分。
+【誠實評分尺標】：
+- **9.0～10.0 分**：重大突發事件（台灣大事／PTT大爆文、科技巨頭併購或顛覆性發表、頂流遊戲/動漫重磅 PV 或定檔、大型限免／史低／特典開搶）。
+- **8.0～8.9 分**：明確有料、台灣年輕人會想點開看的一手消息（新機／耳機發表或降價、熱門作品重要進度、AI 新功能／關鍵政策、實況圈或社群熱議事件、高熱度 Trends）。
+- **6.0～7.9 分**：一般例行新聞、小幅更新、普通花邊或熱度不夠的消息。
+- **1.0～5.9 分**：廢文、口水戰、舊聞二手補報、或與下方【已推播近期事件】重複的同一主題。
 
-【第二鐵則：同事件嚴格去重（單批＋跨批）】：
-- **同批去重**：同一事件（例如同一場黃仁勳聽證會、同一部動畫 PV、同一項產品發表）即使有 10 家媒體與 PTT 同時報導，**整批最多只能選 1 則最具代表性的一手來源**，其餘同事件報導一律給 0 分剔除！
-- **跨批去重**：凡是下方【已推播近期事件】已經報過的同一事件，任何其他媒體的補報、不同角度轉述或延遲翻譯，**一律給 5.0 分以下擋掉**，除非出現隔日全新場次或重大突發反轉。
-
-【用戶口味偏好】：
-- 高分偏好（同類加分）：
-{likes}
-- 降分排除（同類降分）：
-{dislikes}
-
-【👑 VIP 加權規則】：標記「👑VIP加權」僅代表可酌情 +0.4 分，**絕不無條件保送**，一樣受「同事件去重」與「禁二手舊聞」限制。
-
-【8.4～10 分必搶範圍】：
-1. **台灣突發大事與社群爆點**：PTT 八卦／希洽爆文涉及的台灣重大政治社會事件、台灣遊戲圈或實況圈突發大事。
-2. **矽谷巨頭與科技變局**：馬斯克/SpaceX/Tesla/輝達/OpenAI/Anthropic/蘋果的重大併購、產品發表、AI 實質突破、監管衝突或黑科技。
-3. **動漫、影視與重映特典**：熱門動畫新季 PV／定檔、經典動畫電影台灣重映、漫威／蜘蛛人等大片預告或爆料、台灣影城限量特典開搶、YOASOBI 等日音來台搶票。
-4. **遊戲與高 CP 3C**：GTA6、三角洲行動、魔物獵人、艾爾登法環、黑神話等大作外洩或正式消息；Steam/Epic 3A 限免或史低；POCO、Nothing Phone、旗艦機與重磅降噪耳機發表或台灣跳水價。
-5. **跨站共振＆熱度暴衝**：Google 熱搜暴衝（台 20,000+／美日韓 100,000+）、HN 高分熱議。
-
-【過濾黑名單（給 7.0 分以下）】：PTT 純發洩廢文／純政治口水罵戰／角色生日賀文／梗圖文、幾天前舊聞的媒體補報、遊戲小修 Bug、普通折價券、藝人花邊、例行財報與小幅股價波動、球賽比分。
+【去重與加權原則】：
+1. **同批去重**：同一事件（如同一場聽證會或同款新機）只選 1 則最新一手來源，另外 2 則名額必須給其他不同事件。
+2. **跨批去重**：下方【已推播近期事件】已報過的同一事件，直接給 4.0 分以下並避開。
+3. **VIP 加權**：標記「👑VIP加權」且非重複舊聞時，可酌情加 0.4 分。
+4. **用戶口味**：高分偏好加分（{likes}）；降分排除扣分（{dislikes}）。
 
 【已推播近期事件（嚴禁重複同主題）】：
 {history}
 
-回傳嚴格 JSON 陣列（最多回傳 2 筆不同主題；未達 {MIN_HYPE_SCORE} 分回傳 []）：
-[{{"index": 編號整數, "score": 8.8, "track": "首發"或"炸鍋", "category": "2~4字分類", "reason": "一句話核心重點", "search_query": "3~5字核心關鍵字"}}]
+回傳嚴格 JSON 陣列（固定 3 筆不同主題，依分數由高到低排序）：
+[{{"index": 編號整數, "score": 8.4, "track": "首發"或"炸鍋", "category": "2~4字分類", "reason": "一句話核心重點", "search_query": "3~5字核心關鍵字"}}]
 
 【候選清單】：
 {chr(10).join(lines)}
@@ -784,15 +775,15 @@ def main():
     new_items = fetch_feeds_parallel(FEEDS, seen_set, state["vip_watchlist"], include_ptt=True)
 
     recent_texts = [
-        f"{e.get('headline', '')} {e.get('raw_title', '')} {e.get('summary', '')}"
+        f"{e.get('headline', '')} {e.get('raw_title', '')}"
         for e in state["sent_events"][-35:]
     ]
 
     sent_count = 0
     if new_items:
-        batch = new_items[:280]
+        batch = new_items[:180]
         picks = stage1_dual_track_hunt(batch, state)
-        print(f"[海選結果] {json.dumps(picks, ensure_ascii=False)}")
+        print(f"[海選前三評分] {json.dumps(picks, ensure_ascii=False)}")
 
         valid_picks = []
         used = set()
@@ -801,9 +792,12 @@ def main():
                 idx, score = int(pick.get("index", -1)), float(pick.get("score", 0))
             except (TypeError, ValueError):
                 continue
-            if score >= MIN_HYPE_SCORE and 0 <= idx < len(batch) and idx not in used:
+            if 0 <= idx < len(batch) and idx not in used:
                 used.add(idx)
-                valid_picks.append((score, idx, pick))
+                item = batch[idx]
+                print(f"  - 候選 {score:.1f}分 | [{item['source']}] {item['title'][:45]}")
+                if score >= MIN_HYPE_SCORE:
+                    valid_picks.append((score, idx, pick))
 
         valid_picks.sort(key=lambda x: (-x[0], 0 if batch[x[1]]["vip_hit"] else 1))
 
@@ -829,7 +823,7 @@ def main():
                 "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
             }
             state["sent_events"].append(ev)
-            recent_texts.append(f"{head} {item['title']} {body[:120]}")
+            recent_texts.append(f"{head} {item['title']}")
             push_event_to_gas(ev)
             sent_count += 1
             print(f"[已推播-{badge}] ({score}分) {head}")
