@@ -7,9 +7,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
+from io import BytesIO
 from urllib.parse import quote_plus
-import requests
+
 import feedparser
+import requests
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
 TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
@@ -40,7 +43,7 @@ NOISY_VIP_WORDS = {"海報", "特典"}
 LIKE_WORDS = {"讚", "推", "喜歡", "超扯", "神", "有料", "+1", "👍", "🔥", "❤️"}
 DISLIKE_WORDS = {"水", "無聊", "爛", "不要", "別推", "太水", "-1", "👎", "🗑️"}
 
-# === 軌道零：PTT 即時爆文直連（台灣社群最速神經） ===
+# === 軌道零：PTT 即時爆文直連 ===
 PTT_BOARDS = [
     ("PTT八卦爆文", "Gossiping", 55, 3),
     ("PTT希洽爆文", "C_Chat", 35, 3),
@@ -118,9 +121,11 @@ STOP_BIGRAMS = {
     "報導", "表示", "曝光", "公開", "消息", "最新", "今天", "今日", "美國", "台灣", "日本",
     "官方", "發布", "宣布", "正式", "登場", "引發", "網友", "熱議", "新聞", "快訊", "時間",
     "動畫", "電影", "劇場", "場版", "預告", "上映", "人工", "工智", "智慧", "模型", "遊戲",
-    "手機", "推出", "發表", "系統", "平台", "公司", "市場", "確定", "預計", "曝光", "全新",
+    "手機", "推出", "發表", "系統", "平台", "公司", "市場", "確定", "預計", "全新",
 }
 STOP_EN = {"the", "and", "for", "with", "from", "that", "this", "new", "news", "ptt", "http", "https", "com", "www"}
+
+_FONT_CACHE = {}
 
 
 class ParagraphExtractor(HTMLParser):
@@ -154,6 +159,21 @@ class ParagraphExtractor(HTMLParser):
 
 def strip_html(raw):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))).strip()
+
+
+def clean_card_text(text):
+    # 移除 Emoji 與不可印字元，避免 Pillow 畫出豆腐框
+    s = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]", "", str(text or ""))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def md_bold_to_html(text):
+    esc = html.escape(str(text or "").strip())
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc)
+
+
+def strip_md_stars(text):
+    return re.sub(r"\*\*(.+?)\*\*", r"\1", str(text or "")).strip()
 
 
 def extract_topic_tokens(text):
@@ -213,6 +233,283 @@ def match_vip(title, vip_list):
             return kw
     return ""
 
+
+# ==========================================
+# 自動字卡繪製模組（16:9 高清繁中情報字卡）
+# ==========================================
+
+def find_cjk_font_spec(bold=True):
+    key = "bold" if bold else "reg"
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+
+    candidates = []
+    search_roots = ["/usr/share/fonts", "/usr/local/share/fonts", os.path.expanduser("~/.fonts")]
+    for root_dir in search_roots:
+        if not os.path.isdir(root_dir):
+            continue
+        for cur, _, files in os.walk(root_dir):
+            for fn in files:
+                low = fn.lower()
+                if not low.endswith((".ttc", ".otf", ".ttf")):
+                    continue
+                if any(k in low for k in ("notosanscjk", "notosanstc", "sourcehansans", "pingfang", "msjh", "wqy")):
+                    score = 0
+                    if "sans" in low:
+                        score += 20
+                    if "tc" in low:
+                        score += 15
+                    if bold and ("bold" in low or "heavy" in low or "black" in low or "medium" in low):
+                        score += 12
+                    if (not bold) and ("regular" in low or "medium" in low):
+                        score += 12
+                    candidates.append((score, os.path.join(cur, fn)))
+
+    candidates.sort(key=lambda x: -x[0])
+    for _, path in candidates:
+        # 若為 .ttc 字型集合，優先找出繁體中文 (TC) 索引
+        if path.lower().endswith(".ttc"):
+            best_idx = 0
+            for idx in range(6):
+                try:
+                    f = ImageFont.truetype(path, 36, index=idx)
+                    fam = " ".join(f.getname()).upper()
+                    if "TC" in fam:
+                        best_idx = idx
+                        break
+                except Exception:
+                    break
+            _FONT_CACHE[key] = (path, best_idx)
+            return _FONT_CACHE[key]
+        else:
+            try:
+                ImageFont.truetype(path, 36)
+                _FONT_CACHE[key] = (path, 0)
+                return _FONT_CACHE[key]
+            except Exception:
+                continue
+
+    _FONT_CACHE[key] = (None, 0)
+    return _FONT_CACHE[key]
+
+
+def load_font(size, bold=True):
+    path, idx = find_cjk_font_spec(bold=bold)
+    if path:
+        try:
+            return ImageFont.truetype(path, size, index=idx)
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+
+def pick_theme_color(badge, category):
+    mix = f"{badge} {category}"
+    if "VIP" in mix:
+        return (245, 158, 11), (18, 18, 22)      # 金色＋黑字
+    if any(k in mix for k in ("炸鍋", "PTT", "台灣", "突發", "社會", "地震", "政治")):
+        return (239, 68, 68), (255, 255, 255)    # 紅色＋白字
+    if any(k in mix for k in ("動漫", "遊戲", "影視", "電影", "實況", "音樂", "娛樂", "漫威")):
+        return (168, 85, 247), (255, 255, 255)   # 紫色＋白字
+    if any(k in mix for k in ("AI", "科技", "黑科技", "3C", "手機", "耳機", "資安", "太空", "硬核", "新知")):
+        return (59, 130, 246), (255, 255, 255)   # 科技藍＋白字
+    return (16, 185, 129), (255, 255, 255)       # 翡翠綠＋白字
+
+
+def wrap_text_px(draw, text, font, max_w, max_lines=2):
+    tokens = re.findall(r"[A-Za-z0-9_.\-%+:/]+|\s+|.", text)
+    lines, cur = [], ""
+    truncated = False
+    for i, tok in enumerate(tokens):
+        test = cur + tok
+        if draw.textlength(test, font=font) <= max_w:
+            cur = test
+        else:
+            if cur.strip():
+                lines.append(cur.strip())
+                if len(lines) >= max_lines:
+                    truncated = True
+                    cur = ""
+                    break
+                cur = tok.lstrip()
+            else:
+                # 單一超長英文詞硬拆
+                cur = tok
+                lines.append(cur[:18])
+                if len(lines) >= max_lines:
+                    truncated = True
+                    cur = ""
+                    break
+                cur = ""
+    if cur.strip() and len(lines) < max_lines:
+        lines.append(cur.strip())
+    if truncated and lines:
+        last = lines[-1]
+        while last and draw.textlength(last + "…", font=font) > max_w:
+            last = last[:-1]
+        lines[-1] = last + "…"
+    return lines
+
+
+def fetch_source_photo(img_url):
+    if not img_url or not is_valid_image(img_url):
+        return None
+    try:
+        r = requests.get(img_url, headers=HEADERS, timeout=10)
+        if r.status_code != 200 or len(r.content) < 4000:
+            return None
+        im = Image.open(BytesIO(r.content)).convert("RGBA")
+        if im.width < 240 or im.height < 140:
+            return None
+        return im
+    except Exception as e:
+        print(f"[原圖下載略過] {e}")
+        return None
+
+
+def draw_pill(draw, x, y, text, font, fill, text_color, pad_x=22, pad_y=11, outline=None):
+    bbox = draw.textbbox((0, 0), text, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    w, h = int(tw + pad_x * 2), int(th + pad_y * 2)
+    draw.rounded_rectangle([x, y, x + w, y + h], radius=h // 2, fill=fill, outline=outline, width=2 if outline else 0)
+    tx = x + pad_x - bbox[0]
+    ty = y + (h - th) / 2 - bbox[1]
+    draw.text((tx, ty), text, font=font, fill=text_color)
+    return w, h
+
+
+def build_visual_card(story_data, item, ctx, badge):
+    """生成 1280x720 繁體中文情報字卡，回傳 JPEG bytes（失敗時回傳 None）"""
+    try:
+        font_path, _ = find_cjk_font_spec(bold=True)
+        if not font_path:
+            print("[字卡略過] 找不到系統 CJK 字型，改用原圖／純文字")
+            return None
+
+        W, H = 1280, 720
+        cat_clean = clean_card_text(story_data.get("category") or "重磅快訊")[:8]
+        cred_clean = clean_card_text(story_data.get("credibility") or "一手快訊")[:8]
+        title_clean = clean_card_text(story_data.get("card_title") or story_data.get("headline") or item["title"])
+        stat_clean = clean_card_text(story_data.get("card_stat") or "")[:18]
+        source_clean = clean_card_text(item.get("source", ""))[:18]
+        accent_rgb, accent_txt = pick_theme_color(badge, cat_clean)
+
+        src_im = fetch_source_photo(ctx.get("image_url", ""))
+        has_photo = src_im is not None
+
+        if has_photo:
+            canvas = ImageOps.fit(src_im, (W, H), method=Image.Resampling.LANCZOS)
+            # 繪製上下漸層遮罩：頂部微暗襯托膠囊、中段保留畫面、底部重暗保證文字銳利
+            grad = Image.new("RGBA", (1, H), (0, 0, 0, 0))
+            for y in range(H):
+                p = y / H
+                if p < 0.22:
+                    a = int(125 * (1 - p / 0.22))
+                elif p < 0.42:
+                    a = 15
+                else:
+                    t = (p - 0.42) / 0.58
+                    a = int(15 + 230 * (t ** 1.25))
+                grad.putpixel((0, y), (8, 12, 20, min(246, a)))
+            canvas = Image.alpha_composite(canvas, grad.resize((W, H), Image.Resampling.BILINEAR))
+        else:
+            # 無圖時生成深色極簡情報字卡底圖
+            canvas = Image.new("RGBA", (W, H), (12, 16, 26, 255))
+            bg_grad = Image.new("RGBA", (1, H), (0, 0, 0, 0))
+            for y in range(H):
+                t = y / H
+                r = int(13 + 12 * t)
+                g = int(18 + 14 * t)
+                b = int(30 + 18 * t)
+                bg_grad.putpixel((0, y), (r, g, b, 255))
+            canvas = bg_grad.resize((W, H), Image.Resampling.BILINEAR)
+
+            overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            od = ImageDraw.Draw(overlay)
+            # 細微背景格線增加雷達科技質感
+            for gx in range(80, W, 80):
+                od.line([(gx, 0), (gx, H)], fill=(255, 255, 255, 10), width=1)
+            for gy in range(80, H, 80):
+                od.line([(0, gy), (W, gy)], fill=(255, 255, 255, 10), width=1)
+            # 右上角淡淡主題光暈塊
+            od.ellipse([W - 420, -180, W + 180, 420], fill=(*accent_rgb, 36))
+            # 左側 12px 主題色豎條
+            od.rectangle([0, 0, 14, H], fill=(*accent_rgb, 255))
+            canvas = Image.alpha_composite(canvas, overlay)
+
+        draw = ImageDraw.Draw(canvas)
+        pad_x = 64
+        max_text_w = W - pad_x * 2
+
+        f_pill = load_font(26, bold=True)
+        f_stat = load_font(30, bold=True)
+        f_title = load_font(64 if has_photo else 74, bold=True)
+        f_foot = load_font(23, bold=False)
+
+        # 1. 左上角：分類色標膠囊 ＋ 可信度膠囊
+        badge_prefix = "VIP · " if "VIP" in badge else ("炸鍋 · " if "炸鍋" in badge else "")
+        w1, _ = draw_pill(
+            draw, pad_x, 46, f"{badge_prefix}{cat_clean}", f_pill,
+            fill=(*accent_rgb, 245), text_color=(*accent_txt, 255),
+        )
+        draw_pill(
+            draw, pad_x + w1 + 16, 46, cred_clean, f_pill,
+            fill=(15, 23, 42, 195), text_color=(226, 232, 240, 255),
+            outline=(148, 163, 184, 150),
+        )
+
+        # 2. 計算標題行數（有圖最多 2 行壓底；無圖置中偏下最多 3 行）
+        max_lines = 2 if has_photo else 3
+        lines = wrap_text_px(draw, title_clean, f_title, max_text_w, max_lines=max_lines)
+        line_h = 84 if has_photo else 98
+        total_title_h = len(lines) * line_h
+
+        footer_y = H - 56
+        if has_photo:
+            title_start_y = footer_y - 34 - total_title_h
+        else:
+            title_start_y = int((H - total_title_h) / 2) + 18
+
+        # 3. 數據／關鍵亮點條（貼在主標題正上方）
+        if stat_clean:
+            stat_y = title_start_y - 68
+            draw_pill(
+                draw, pad_x, stat_y, stat_clean, f_stat,
+                fill=(*accent_rgb, 240) if not has_photo else (15, 23, 42, 215),
+                text_color=(*accent_txt, 255) if not has_photo else (*accent_rgb, 255),
+                pad_x=20, pad_y=9,
+                outline=(*accent_rgb, 220) if has_photo else None,
+            )
+
+        # 4. 繪製大字主標題（帶輕微陰影強化對比）
+        y_cur = title_start_y
+        for line in lines:
+            draw.text((pad_x + 3, y_cur + 4), line, font=f_title, fill=(0, 0, 0, 200))
+            draw.text((pad_x, y_cur), line, font=f_title, fill=(255, 255, 255, 255))
+            y_cur += line_h
+
+        # 5. 底部極簡來源與台灣時間戳
+        tw_time = datetime.now(TW_TZ).strftime("%m/%d %H:%M")
+        foot_left = f"來源：{source_clean}" if source_clean else "全知情報雷達"
+        foot_right = f"RADAR · {tw_time}"
+        draw.text((pad_x, footer_y), foot_left, font=f_foot, fill=(203, 213, 225, 220))
+        rw = draw.textlength(foot_right, font=f_foot)
+        draw.text((W - pad_x - rw, footer_y), foot_right, font=f_foot, fill=(148, 163, 184, 210))
+
+        # 底部 4px 主題細線收邊
+        draw.rectangle([0, H - 5, W, H], fill=(*accent_rgb, 255))
+
+        buf = BytesIO()
+        canvas.convert("RGB").save(buf, format="JPEG", quality=90, optimize=True)
+        return buf.getvalue()
+    except Exception as e:
+        print(f"[字卡生成異常] {e}")
+        return None
+
+
+# ==========================================
+# RSS / PTT 爬蟲與內容擷取模組
+# ==========================================
 
 def extract_trends_traffic_map(raw_xml):
     tmap = {}
@@ -459,6 +756,10 @@ def fetch_article_context(item, search_query=""):
     return ctx
 
 
+# ==========================================
+# 狀態存取、GAS 同步與 Gemini 呼叫
+# ==========================================
+
 def load_state():
     default = {
         "seen_uids": [], "sent_events": [],
@@ -546,7 +847,7 @@ def call_gemini(prompt, expect_json=True):
         ("gemini-3.7-flash", 60),
         ("gemini-3.5-flash", 60),
         ("gemini-3.5-flash-lite", 60),
-        ("gemini-3-flash", 60),
+        ("gemini-flash-latest", 60),
     ]
 
     def extract(rj):
@@ -603,6 +904,10 @@ def reply_tg(text, reply_to_id=None):
     send_tg("sendMessage", payload)
 
 
+# ==========================================
+# AI 海選與 3 秒閃卡生成
+# ==========================================
+
 def stage1_dual_track_hunt(items, state):
     lines = []
     for i, it in enumerate(items):
@@ -629,7 +934,7 @@ def stage1_dual_track_hunt(items, state):
 - **1.0～5.9 分**：廢文、口水戰、舊聞二手補報、或與下方【已推播近期事件】重複的同一主題。
 
 【去重與加權原則】：
-1. **同批去重**：同一事件（如同一場聽證會或同款新機）只選 1 則最新一手來源，另外 2 則名額必須給其他不同事件。
+1. **同批去重**：同一事件只選 1 則最新一手來源，另外 2 則名額必須給其他不同事件。
 2. **跨批去重**：下方【已推播近期事件】已報過的同一事件，直接給 4.0 分以下並避開。
 3. **VIP 加權**：標記「👑VIP加權」且非重複舊聞時，可酌情加 0.4 分。
 4. **用戶口味**：高分偏好加分（{likes}）；降分排除扣分（{dislikes}）。
@@ -649,11 +954,10 @@ def stage1_dual_track_hunt(items, state):
 
 def stage2_briefing(item, ctx, pick, is_trivia=False):
     src_text = ctx["full_text"] or "（無詳細全文，請僅依標題與確鑿公開背景解析，絕不編造細節或誇大規格）"
-    mode_desc = "深夜硬核科學／技術冷知識拆解" if is_trivia else f"「{pick.get('track', '首發')}軌」硬核情報簡報"
-    vip_note = f"（👑 VIP 哨兵命中：{item['vip_hit']}，請明確點出跟該追蹤對象的關聯與最新進度）" if item.get("vip_hit") else ""
+    mode_desc = "深夜硬核科學／技術冷知識閃卡" if is_trivia else f"「{pick.get('track', '首發')}軌」3秒極速情報閃卡"
+    vip_note = f"（VIP 哨兵命中：{item['vip_hit']}，請點出最新進度）" if item.get("vip_hit") else ""
 
-    prompt = f"""你是極簡硬核的科技、動漫影視與時事情報分析員，使用繁體中文（台灣用語）。
-第一句直接切入事件核心，語氣冷靜、客觀、邏輯嚴謹、資訊密度高。
+    prompt = f"""你是極簡硬核的科技、動漫影視與時事情報編輯，專長是讓人「3 秒掃完立刻懂」。全程使用繁體中文（台灣用語）。
 
 素材資訊（{mode_desc} {vip_note}）：
 - 標題：{item['title']}
@@ -663,27 +967,75 @@ def stage2_briefing(item, ctx, pick, is_trivia=False):
 {src_text}
 
 【絕對禁令】：
-1. 嚴禁農場與情緒字眼：如「太扯、誇張、放大絕、地表最強、震撼、神作、史詩級、全知全能、賈維斯、瘋了」。
-2. 嚴禁說書人口癖、打招呼與收尾：如「想像一下、各位、千萬別覺得、科幻電影成真、全面上線啦、掰掰」。
-3. 嚴禁腦補或誇大原文沒寫的功能、數字、價格或日期；若來源是社群爆料／PTT 傳聞，務必如實標明「尚未獲官方證實」或「目前各方說法」。
-4. 嚴禁使用 Markdown 星號（*）或井字號（#）。
+1. 嚴禁農場與情緒字眼（太扯、誇張、放大絕、地表最強、震撼、神作、史詩級、賈維斯）。
+2. 嚴禁廢話建議（嚴禁出現「暫無須購票」、「無需過度猜測」、「持續密切追蹤」這類沒意義的湊字句）。
+3. 嚴禁腦補原文沒寫的數字、日期或功能；若是社群傳聞／PTT 爆料，必須如實標示。
 
-【寫作結構（總計 250～360 字，分成 3 段，段落間空一行）】：
-📌 第一段（核心事實與規格／時間點）：講清誰發布／發生了什麼、關鍵日期／地區／對象與核心內容。
-⚠️ 第二段（硬限制、爭議點或底層脈絡）：優先抓出原文提到的硬體／系統門檻、使用限制、潛在坑點、消息真實性存疑處或背後商業／輿論關鍵；遇到專有名詞用一句大白話講透，絕不無腦吹捧。
-🎯 第三段（實戰判斷／行動建議）：一句話講清對台灣關注者的實質影響，以及現在該做什麼（盯緊哪個時間點、檢查哪項權限、領取／搶票準備、先觀望等官方聲明或避雷）。
+【欄位規格】：
+1. `category`：2～4 字精簡分類（如 太空科技、動漫新訊、AI巨頭、遊戲重磅、台灣焦點）。
+2. `credibility`：僅限三選一：`官宣一手`、`媒體報導`、`社群爆料`。
+3. `card_title`：壓在圖片上的超精簡大字標，**10～18 字**，直擊核心，禁用驚嘆號與 Emoji。
+4. `card_stat`：壓在圖片主標上方的短亮點標籤，**4～12 字**，優先放最吸睛的數字或時間（如 `2027.04.16 上映`、`斷訊逾 2 週`、`效能 +200 倍`、`PTT 爆文`），禁用 Emoji。
+5. `headline`：文字區主標，**22 字以內**，事實導向、無農場詞。
+6. `bullets`：固定 **3 條極短重點**（陣列），每條 `text` 嚴格壓在 **18～28 字**，讓讀者 3 秒掃完；把關鍵數字、日期、專有名詞用 `**粗體**` 標出（每條最多 1～2 處粗體）：
+   - 第 1 條：`icon` 用 `🔹`，`label` 用 `現況`（發生了什麼＋關鍵數字/日期）
+   - 第 2 條：`icon` 用 `⚠️`，`label` 用 `限制` 或 `關鍵`（硬體門檻、使用坑點、爭議或技術瓶頸）
+   - 第 3 條：若有明確動作（搶票、限免領取、更新、避雷）則 `icon` 用 `🎯`、`label` 用 `動作`；否則 `icon` 用 `💡`、`label` 用 `影響`（一句精準點評，絕不湊廢話）
+7. `detail`：**130～200 字**完整背景、專有名詞白話解釋與原文細節（將收在可折疊引用框內；純文字，禁用星號或井字號）。
+8. `youtube_query`：最適合搜 YouTube 官方影片、預告或解析的關鍵字。
 
 嚴格回傳 JSON 物件：
-{{"category": "{pick.get('category', '硬核簡報')}", "headline": "26字以內事實型標題（主體＋關鍵動作＋重點，禁用驚嘆號與農場詞）", "story": "完整三段內文（用 \\n\\n 分段，禁用 Markdown 符號）", "youtube_query": "最適合搜 YouTube 官方影片、預告或事件解析的關鍵字"}}
+{{"category": "分類", "credibility": "媒體報導", "card_title": "10~18字圖卡大標", "card_stat": "4~12字關鍵數據", "headline": "22字以內主標", "bullets": [{{"icon": "🔹", "label": "現況", "text": "..."}}, {{"icon": "⚠️", "label": "限制", "text": "..."}}, {{"icon": "💡", "label": "影響", "text": "..."}}], "detail": "130~200字折疊補充細節", "youtube_query": "搜尋詞"}}
 """
     res = call_gemini(prompt, expect_json=True)
     return res if isinstance(res, dict) else {}
 
 
-def send_story_to_telegram(story_data, item, ctx, badge):
+def format_flashcard_caption(story_data, item, badge):
     cat_raw = str(story_data.get("category", "重磅快訊")).strip()
     head_raw = str(story_data.get("headline", item["title"])).strip()
-    story_raw = str(story_data.get("story", "")).strip()
+    detail_raw = strip_md_stars(story_data.get("detail") or story_data.get("story") or "")
+
+    bullet_html_lines = []
+    bullet_plain_lines = []
+    bullets = story_data.get("bullets")
+    if isinstance(bullets, list) and bullets:
+        for b in bullets[:3]:
+            if isinstance(b, dict):
+                icon = str(b.get("icon", "🔹")).strip() or "🔹"
+                label = html.escape(str(b.get("label", "重點")).strip())
+                txt_raw = str(b.get("text", "")).strip()
+                if txt_raw:
+                    bullet_html_lines.append(f"{icon} <b>{label}</b>：{md_bold_to_html(txt_raw)}")
+                    bullet_plain_lines.append(f"{label}：{strip_md_stars(txt_raw)}")
+            elif isinstance(b, str) and b.strip():
+                bullet_html_lines.append(f"🔹 {md_bold_to_html(b.strip())}")
+                bullet_plain_lines.append(strip_md_stars(b.strip()))
+
+    if not bullet_html_lines and detail_raw:
+        bullet_html_lines.append(html.escape(detail_raw[:160]))
+        bullet_plain_lines.append(detail_raw[:160])
+
+    header_line = f"<b>[{badge}・{html.escape(cat_raw)}] {html.escape(head_raw)}</b>"
+    core_block = "\n".join(bullet_html_lines)
+    caption = f"{header_line}\n\n{core_block}"
+
+    if detail_raw:
+        # 保留 Telegram 圖片說明 1024 字上限的安全空間
+        max_detail_len = max(0, 920 - len(caption))
+        if max_detail_len >= 40:
+            trimmed = detail_raw[:max_detail_len].rstrip()
+            if len(detail_raw) > max_detail_len:
+                trimmed += "…"
+            caption += f"\n\n<blockquote expandable>📖 點擊展開完整背景\n{html.escape(trimmed)}</blockquote>"
+
+    plain_summary = " / ".join(bullet_plain_lines)
+    plain_full = (plain_summary + "\n" + detail_raw).strip()
+    return cat_raw, head_raw, caption, plain_summary, plain_full
+
+
+def send_story_to_telegram(story_data, item, ctx, badge):
+    cat_raw, head_raw, caption, plain_summary, plain_full = format_flashcard_caption(story_data, item, badge)
     yt_q = str(story_data.get("youtube_query", head_raw)).strip()
 
     yt_url = ctx["youtube_url"] or f"https://www.youtube.com/results?search_query={quote_plus(yt_q)}"
@@ -693,28 +1045,46 @@ def send_story_to_telegram(story_data, item, ctx, badge):
         btns.append({"text": "🔗 查看原文", "url": item["link"]})
     markup = {"inline_keyboard": [btns]}
 
-    full_text = f"<b>[{badge}・{html.escape(cat_raw)}] {html.escape(head_raw)}</b>\n\n{html.escape(story_raw)}"
-    img, msg_ids = ctx["image_url"], []
+    msg_ids = []
+    card_bytes = build_visual_card(story_data, item, ctx, badge)
 
+    if card_bytes:
+        r = requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendPhoto",
+            data={
+                "chat_id": TELEGRAM_CHAT_ID,
+                "caption": caption,
+                "parse_mode": "HTML",
+                "reply_markup": json.dumps(markup, ensure_ascii=False),
+            },
+            files={"photo": ("radar_card.jpg", card_bytes, "image/jpeg")},
+            timeout=25,
+        )
+        if r.status_code == 200:
+            msg_ids.append(r.json()["result"]["message_id"])
+            print("[發送成功] 自動字卡圖＋3秒閃卡")
+            return cat_raw, head_raw, plain_summary, plain_full, msg_ids
+        print(f"[字卡上傳失敗，改用備援] HTTP {r.status_code}: {r.text[:160]}")
+
+    # 備援 1：直接送原圖網址
+    img = ctx.get("image_url", "")
     if img:
-        if len(full_text) <= 950:
-            r = send_tg("sendPhoto", {"chat_id": TELEGRAM_CHAT_ID, "photo": img, "caption": full_text, "parse_mode": "HTML", "reply_markup": markup})
-            if r.status_code == 200:
-                msg_ids.append(r.json()["result"]["message_id"])
-                return cat_raw, head_raw, story_raw, msg_ids
-        else:
-            pr = send_tg("sendPhoto", {"chat_id": TELEGRAM_CHAT_ID, "photo": img, "caption": f"<b>[{badge}・{html.escape(cat_raw)}] {html.escape(head_raw)}</b>\n👇 完整拆解見下方", "parse_mode": "HTML"})
-            if pr.status_code == 200:
-                msg_ids.append(pr.json()["result"]["message_id"])
-                mr = send_tg("sendMessage", {"chat_id": TELEGRAM_CHAT_ID, "text": html.escape(story_raw), "parse_mode": "HTML", "disable_web_page_preview": True, "reply_markup": markup})
-                mr.raise_for_status()
-                msg_ids.append(mr.json()["result"]["message_id"])
-                return cat_raw, head_raw, story_raw, msg_ids
+        r = send_tg("sendPhoto", {
+            "chat_id": TELEGRAM_CHAT_ID, "photo": img, "caption": caption[:1000],
+            "parse_mode": "HTML", "reply_markup": markup,
+        })
+        if r.status_code == 200:
+            msg_ids.append(r.json()["result"]["message_id"])
+            return cat_raw, head_raw, plain_summary, plain_full, msg_ids
 
-    mr = send_tg("sendMessage", {"chat_id": TELEGRAM_CHAT_ID, "text": full_text, "parse_mode": "HTML", "disable_web_page_preview": not bool(ctx["youtube_url"]), "reply_markup": markup})
+    # 備援 2：純文字閃卡
+    mr = send_tg("sendMessage", {
+        "chat_id": TELEGRAM_CHAT_ID, "text": caption, "parse_mode": "HTML",
+        "disable_web_page_preview": not bool(ctx["youtube_url"]), "reply_markup": markup,
+    })
     mr.raise_for_status()
     msg_ids.append(mr.json()["result"]["message_id"])
-    return cat_raw, head_raw, story_raw, msg_ids
+    return cat_raw, head_raw, plain_summary, plain_full, msg_ids
 
 
 def run_late_night_egg(state, seen_set, sent_count_now):
@@ -730,12 +1100,12 @@ def run_late_night_egg(state, seen_set, sent_count_now):
     today_events = [e for e in state["sent_events"] if e.get("date_tw") == today_str]
     if len(today_events) >= 3:
         bullets = "\n".join(f"• <b>[{html.escape(e['category'])}]</b> {html.escape(e['headline'])}" for e in today_events[-8:])
-        reply_tg(f"🌙 <b>今日情報簡報彙整（{today_str}）</b>\n\n{bullets}\n\n💬 回覆任一卡片可直接追問細節，或回「讚／水」調整權重。")
+        reply_tg(f"🌙 <b>今日情報閃卡彙整（{today_str}）</b>\n\n{bullets}\n\n💬 回覆任一卡片可追問細節，或回「讚／水」調教口味。")
         state["last_night_egg_date"] = today_str
         print("[深夜回顧] 已發送今日彙整。")
         return
 
-    print("[深夜彩蛋] 今日偏安靜，啟動硬核科學／技術知性選題...")
+    print("[深夜彩蛋] 今日偏安靜，啟動硬核科學／技術新知閃卡...")
     trivia_items = fetch_feeds_parallel(TRIVIA_FEEDS, seen_set, [], max_hours=72, include_ptt=False)
     if not trivia_items:
         return
@@ -752,12 +1122,12 @@ def run_late_night_egg(state, seen_set, sent_count_now):
     item = trivia_items[idx]
     ctx = fetch_article_context(item)
     story = stage2_briefing(item, ctx, pick, is_trivia=True)
-    if story.get("story"):
-        cat, head, body, mids = send_story_to_telegram(story, item, ctx, "🌙 深夜新知")
+    if story.get("bullets") or story.get("detail") or story.get("story"):
+        cat, head, summary, body, mids = send_story_to_telegram(story, item, ctx, "🌙 深夜新知")
         ev = {
             "ts": int(time.time()), "date_tw": today_str, "category": cat,
-            "headline": head, "raw_title": item["title"], "summary": body[:120],
-            "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
+            "headline": head, "raw_title": item["title"], "summary": summary[:140],
+            "context": (body + "\n" + ctx["full_text"][:500])[:950], "msg_ids": mids,
         }
         state["sent_events"].append(ev)
         push_event_to_gas(ev)
@@ -812,15 +1182,15 @@ def main():
 
             ctx = fetch_article_context(item, str(pick.get("search_query", "")).strip())
             story = stage2_briefing(item, ctx, pick)
-            if not story.get("story"):
+            if not (story.get("bullets") or story.get("detail") or story.get("story")):
                 continue
 
             badge = "👑 VIP 哨兵" if item.get("vip_hit") else ("⚡ 搶先情報" if pick.get("track") == "首發" else "🔥 全網炸鍋")
-            cat, head, body, mids = send_story_to_telegram(story, item, ctx, badge)
+            cat, head, summary, body, mids = send_story_to_telegram(story, item, ctx, badge)
             ev = {
                 "ts": int(time.time()), "date_tw": today_str, "category": cat,
-                "headline": head, "raw_title": item["title"], "summary": body[:120],
-                "context": (body + "\n" + ctx["full_text"][:500])[:900], "msg_ids": mids,
+                "headline": head, "raw_title": item["title"], "summary": summary[:140],
+                "context": (body + "\n" + ctx["full_text"][:500])[:950], "msg_ids": mids,
             }
             state["sent_events"].append(ev)
             recent_texts.append(f"{head} {item['title']}")
@@ -832,11 +1202,11 @@ def main():
             state["seen_uids"].append(item["uid"])
 
     if is_first_run and sent_count == 0:
-        reply_tg("✅ 極速硬核情報雷達已啟動（單則即時推播＋同事件自動去重）。支援回覆「讚／水」調教、回覆卡片追問與 <code>/vip</code> 管理。")
+        reply_tg("✅ 視覺字卡版極速情報雷達已啟動（16:9 自動字卡＋3 秒閃卡＋折疊詳解）。")
 
     run_late_night_egg(state, set(state["seen_uids"]), sent_count)
     save_state(state)
-    print(f"本次掃描 {len(new_items)} 則新訊，推播 {sent_count} 則簡報。")
+    print(f"本次掃描 {len(new_items)} 則新訊，推播 {sent_count} 則閃卡。")
 
 
 if __name__ == "__main__":
