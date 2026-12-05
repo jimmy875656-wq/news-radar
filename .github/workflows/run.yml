@@ -2,17 +2,23 @@ name: Global News Radar
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/20 0-16,23 * * *"
+    # 公開倉庫(Public)想 24 小時每 15 分鐘跑，可改用下面這行：
+    # - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: global-news-radar
+  cancel-in-progress: false
+
 jobs:
-  scan:
+  run-radar:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout repo
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -20,22 +26,22 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install packages
-        run: pip install requests feedparser
+      - name: Install CJK font and Python dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk
+          pip install --quiet requests feedparser pillow
 
-      - name: Run news radar
+      - name: Run radar
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
         run: python radar.py
 
-      - name: Save seen history
+      - name: Commit seen.json
         run: |
-          if [ -f seen.json ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add seen.json
-            git diff --staged --quiet || (git commit -m "Update seen news" && git push)
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add seen.json
+          git diff --staged --quiet || (git commit -m "update seen.json" && git push)
