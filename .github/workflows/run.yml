@@ -2,9 +2,10 @@ name: Global News Radar
 
 on:
   schedule:
-    - cron: "*/20 0-16,23 * * *"
-    # 公開倉庫(Public)想 24 小時每 15 分鐘跑，可改用下面這行：
-    # - cron: "*/15 * * * *"
+    # 台灣時間 07:07 ~ 00:47 每 20 分鐘錯峰執行，避開 GitHub 整點塞車
+    - cron: "7,27,47 0-16,23 * * *"
+    # 公開倉庫(Public)想 24 小時每 15 分鐘錯峰跑，可改用下面這行：
+    # - cron: "4,19,34,49 * * * *"
   workflow_dispatch:
 
 permissions:
