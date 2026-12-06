@@ -45,14 +45,12 @@ LIKE_WORDS = {"讚", "推", "喜歡", "超扯", "神", "有料", "+1", "👍", "
 DISLIKE_WORDS = {"水", "無聊", "爛", "不要", "別推", "太水", "-1", "👎", "🗑️"}
 
 # === 軌道零：PTT 即時爆文直連 ===
-# 格式：(名稱, 板名, 最低推數, 翻頁數, 分池, 時窗小時)
 PTT_BOARDS = [
     ("PTT八卦爆文", "Gossiping", 55, 3, "zh_breaking", 4),
     ("PTT希洽爆文", "C_Chat", 35, 3, "global_geek", 10),
     ("PTT電影爆文", "movie", 25, 2, "global_geek", 10),
 ]
 
-# 格式：(名稱, URL, 單次上限, 軌道, 分池, 時窗小時)
 FEEDS = [
     # === 池一：中文即時與高純度突發通訊社（嚴格 4～6 小時時窗） ===
     ("中央社-社會", "https://feeds.feedburner.com/rsscna/social", 10, "首發", "zh_breaking", 4),
@@ -133,6 +131,7 @@ STOP_BIGRAMS = {
     "手機", "推出", "發表", "系統", "平台", "公司", "市場", "確定", "預計", "全新", "後續",
 }
 STOP_EN = {"the", "and", "for", "with", "from", "that", "this", "new", "news", "ptt", "http", "https", "com", "www"}
+GENERIC_IMG_HINTS = ("logo", "default", "placeholder", "og-image", "og_image", "share", "avatar", "icon", "banner", "brand")
 
 _FONT_CACHE = {}
 
@@ -225,6 +224,17 @@ def is_valid_image(url):
         return False
     low = url.lower()
     return not any(k in low for k in ("googleusercontent.com", "news.google.com", "gstatic.com", ".svg", "1x1", "pixel", "blank.gif"))
+
+
+def normalize_image_url(url):
+    """提取用於比對重複配圖的標準化網址（排除網站預設 Logo）"""
+    if not url or not is_valid_image(url):
+        return ""
+    base = url.split("?", 1)[0].split("#", 1)[0].strip().lower()
+    if any(k in base for k in GENERIC_IMG_HINTS):
+        return ""
+    base = re.sub(r"[-_]\d{3,4}x\d{3,4}(?=\.[a-z]+$)", "", base)
+    return base
 
 
 def find_youtube_url(text):
@@ -468,7 +478,6 @@ def build_visual_card(story_data, item, ctx, badge):
         footer_y = H - 56
         title_start_y = (footer_y - 34 - total_title_h) if has_photo else (int((H - total_title_h) / 2) + 18)
 
-        # 高對比亮底數據短標，確保手機小圖一眼看清
         if stat_clean:
             stat_y = title_start_y - 68
             draw_pill(
@@ -908,7 +917,7 @@ def reply_tg(text, reply_to_id=None):
 
 
 # ==========================================
-# 方案 A：雙池分軌海選 ＋ 3 秒閃卡生成
+# 雙池分軌海選 ＋ 3 秒閃卡生成
 # ==========================================
 
 def stage1_pool_hunt(items, state, pool_type):
@@ -1115,6 +1124,7 @@ def run_late_night_egg(state, seen_set, sent_count_now):
         bullets = "\n".join(f"• <b>[{html.escape(e['category'])}]</b> {html.escape(e['headline'])}" for e in today_events[-8:])
         reply_tg(f"🌙 <b>今日情報閃卡彙整（{today_str}）</b>\n\n{bullets}\n\n💬 回覆任一卡片可追問細節，或回「讚／水」調教口味。")
         state["last_night_egg_date"] = today_str
+        save_state(state)
         print("[深夜回顧] 已發送今日彙整。")
         return
 
@@ -1134,18 +1144,22 @@ def run_late_night_egg(state, seen_set, sent_count_now):
         return
     item = trivia_items[idx]
     ctx = fetch_article_context(item)
+    img_key = normalize_image_url(ctx.get("image_url", ""))
     story = stage2_briefing(item, ctx, pick, is_trivia=True)
     if story.get("bullets") or story.get("detail") or story.get("story"):
         cat, head, summary, body, mids = send_story_to_telegram(story, item, ctx, "🌙 深夜新知")
         ev = {
             "ts": int(time.time()), "date_tw": today_str, "category": cat,
-            "headline": head, "raw_title": item["title"], "summary": summary[:140],
-            "context": (body + "\n" + ctx["full_text"][:500])[:950], "msg_ids": mids,
+            "headline": head, "raw_title": item["title"], "image_key": img_key,
+            "summary": summary[:140], "context": (body + "\n" + ctx["full_text"][:500])[:950], "msg_ids": mids,
         }
         state["sent_events"].append(ev)
-        push_event_to_gas(ev)
-        state["seen_uids"].append(item["uid"])
+        if item["uid"] not in seen_set:
+            state["seen_uids"].append(item["uid"])
+            seen_set.add(item["uid"])
         state["last_night_egg_date"] = today_str
+        save_state(state)
+        push_event_to_gas(ev)
         print(f"[深夜新知] 已推播：{head}")
 
 
@@ -1164,6 +1178,11 @@ def main():
         f"{e.get('headline', '')} {e.get('raw_title', '')}"
         for e in state["sent_events"][-35:]
     ]
+    recent_images = {
+        e.get("image_key")
+        for e in state["sent_events"][-35:]
+        if e.get("image_key")
+    }
 
     combined_picks = []
     seen_pick_uids = set()
@@ -1186,7 +1205,6 @@ def main():
                 if score >= MIN_HYPE_SCORE:
                     combined_picks.append((score, item, pick))
 
-    # 依分數高到低排序；同分時優先推更即時的新聞
     combined_picks.sort(
         key=lambda x: (-x[0], x[1].get("age_mins") if x[1].get("age_mins") is not None else 999, 0 if x[1]["vip_hit"] else 1)
     )
@@ -1199,10 +1217,8 @@ def main():
             print(f"[同事件去重擋下] {item['title'][:40]}")
             continue
 
-        # 平日單輪限 1 則；若同時有 >= 9.0 分突發大事，破例啟動直通車放行第 2 則
         can_send = (sent_count < MAX_ALERTS_PER_RUN) or (sent_count < MAX_BREAKING_ALERTS and score >= BREAKING_SCORE)
         if not can_send:
-            # 若為 3 小時內 8.5 分以上的新鮮遺珠，保留最多 1 則給下一輪補發
             age = item.get("age_mins")
             if len(deferred_uids) < 1 and score >= 8.5 and (age is None or age <= 180):
                 deferred_uids.add(item["uid"])
@@ -1210,6 +1226,11 @@ def main():
             continue
 
         ctx = fetch_article_context(item, str(pick.get("search_query", "")).strip())
+        img_key = normalize_image_url(ctx.get("image_url", ""))
+        if img_key and img_key in recent_images:
+            print(f"[同配圖去重擋下] {item['title'][:40]}")
+            continue
+
         story = stage2_briefing(item, ctx, pick)
         if not (story.get("bullets") or story.get("detail") or story.get("story")):
             continue
@@ -1218,23 +1239,32 @@ def main():
         cat, head, summary, body, mids = send_story_to_telegram(story, item, ctx, badge)
         ev = {
             "ts": int(time.time()), "date_tw": today_str, "category": cat,
-            "headline": head, "raw_title": item["title"], "summary": summary[:140],
-            "context": (body + "\n" + ctx["full_text"][:500])[:950], "msg_ids": mids,
+            "headline": head, "raw_title": item["title"], "image_key": img_key,
+            "summary": summary[:140], "context": (body + "\n" + ctx["full_text"][:500])[:950], "msg_ids": mids,
         }
         state["sent_events"].append(ev)
+        if item["uid"] not in seen_set:
+            state["seen_uids"].append(item["uid"])
+            seen_set.add(item["uid"])
+        # 發完這則立刻落地存檔，避免後續意外中斷導致紀錄遺失
+        save_state(state)
+
         recent_texts.append(f"{head} {item['title']}")
+        if img_key:
+            recent_images.add(img_key)
         push_event_to_gas(ev)
         sent_count += 1
-        print(f"[已推播-{badge}] ({score:.1f}分) {head}")
+        print(f"[已推播並存檔-{badge}] ({score:.1f}分) {head}")
 
     for item in new_items:
-        if item["uid"] not in deferred_uids:
+        if item["uid"] not in deferred_uids and item["uid"] not in seen_set:
             state["seen_uids"].append(item["uid"])
+            seen_set.add(item["uid"])
 
     if is_first_run and sent_count == 0:
-        reply_tg("✅ 雙池極速視覺雷達已啟動（中央社／UDN／BBC／PTT 4 小時突發專線＋9 分直通車）。")
+        reply_tg("✅ 雙池極速視覺雷達已啟動（即時存檔＋同配圖去重）。")
 
-    run_late_night_egg(state, set(state["seen_uids"]), sent_count)
+    run_late_night_egg(state, seen_set, sent_count)
     save_state(state)
     print(f"本次掃描 {len(new_items)} 則新訊（中文池 {len(zh_batch)} / 全球池 {len(geek_batch)}），推播 {sent_count} 則，保留 {len(deferred_uids)} 則下輪補發。")
 
