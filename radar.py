@@ -23,10 +23,11 @@ GAS_WEBHOOK_URL = os.environ.get(
 ).strip()
 
 SEEN_FILE = "seen.json"
-MAX_AGE_HOURS = 12
 EVENT_MEMORY_HOURS = 72
 MIN_HYPE_SCORE = 8.0
+BREAKING_SCORE = 9.0
 MAX_ALERTS_PER_RUN = 1
+MAX_BREAKING_ALERTS = 2
 VIP_SEED_VER = 3
 TW_TZ = timezone(timedelta(hours=8))
 
@@ -44,74 +45,82 @@ LIKE_WORDS = {"讚", "推", "喜歡", "超扯", "神", "有料", "+1", "👍", "
 DISLIKE_WORDS = {"水", "無聊", "爛", "不要", "別推", "太水", "-1", "👎", "🗑️"}
 
 # === 軌道零：PTT 即時爆文直連 ===
+# 格式：(名稱, 板名, 最低推數, 翻頁數, 分池, 時窗小時)
 PTT_BOARDS = [
-    ("PTT八卦爆文", "Gossiping", 55, 3),
-    ("PTT希洽爆文", "C_Chat", 35, 3),
-    ("PTT電影爆文", "movie", 25, 2),
+    ("PTT八卦爆文", "Gossiping", 55, 3, "zh_breaking", 4),
+    ("PTT希洽爆文", "C_Chat", 35, 3, "global_geek", 10),
+    ("PTT電影爆文", "movie", 25, 2, "global_geek", 10),
 ]
 
+# 格式：(名稱, URL, 單次上限, 軌道, 分池, 時窗小時)
 FEEDS = [
-    # === 軌道二：真實熱度與台灣即時焦點 ===
-    ("台灣熱搜Trends", "https://trends.google.com/trending/rss?geo=TW", 12, "熱度"),
-    ("美國熱搜Trends", "https://trends.google.com/trending/rss?geo=US", 10, "熱度"),
-    ("日本熱搜Trends", "https://trends.google.com/trending/rss?geo=JP", 10, "熱度"),
-    ("韓國熱搜Trends", "https://trends.google.com/trending/rss?geo=KR", 6, "熱度"),
-    ("英國熱搜Trends", "https://trends.google.com/trending/rss?geo=GB", 5, "熱度"),
-    ("ETtoday即時", "https://feeds.feedburner.com/ettoday/realtime", 15, "熱度"),
-    ("自由時報即時", "https://news.ltn.com.tw/rss/all.xml", 12, "熱度"),
-    ("HN科技高分榜(250+讚)", "https://hnrss.org/frontpage?points=250", 8, "熱度"),
-    ("台灣頭條", "https://news.google.com/rss?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 12, "熱度"),
-    ("國際頭條", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en", 8, "熱度"),
+    # === 池一：中文即時與高純度突發通訊社（嚴格 4～6 小時時窗） ===
+    ("中央社-社會", "https://feeds.feedburner.com/rsscna/social", 10, "首發", "zh_breaking", 4),
+    ("中央社-國際", "https://feeds.feedburner.com/rsscna/intworld", 10, "首發", "zh_breaking", 4),
+    ("中央社-兩岸", "https://feeds.feedburner.com/rsscna/mainland", 8, "首發", "zh_breaking", 4),
+    ("中央社-政治", "https://feeds.feedburner.com/rsscna/politics", 8, "首發", "zh_breaking", 4),
+    ("UDN聯合要聞", "https://udn.com/rssfeed/news/2/6638?ch=news", 12, "首發", "zh_breaking", 4),
+    ("BBC中文", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", 10, "首發", "zh_breaking", 6),
+    ("ETtoday即時", "https://feeds.feedburner.com/ettoday/realtime", 12, "熱度", "zh_breaking", 4),
+    ("自由時報即時", "https://news.ltn.com.tw/rss/all.xml", 10, "熱度", "zh_breaking", 4),
+    ("台灣熱搜Trends", "https://trends.google.com/trending/rss?geo=TW", 10, "熱度", "zh_breaking", 6),
+    ("台灣頭條", "https://news.google.com/rss?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 10, "熱度", "zh_breaking", 4),
+    ("全球特大地震", "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_day.atom", 3, "首發", "zh_breaking", 6),
 
-    # === 軌道一：華爾街商業核彈＆科技巨頭專線 ===
-    ("華爾街日報-商業", "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness", 8, "首發"),
-    ("華爾街日報-科技", "https://feeds.content.dowjones.io/public/rss/RSSWSJD", 8, "首發"),
-    ("CNBC財經頭條", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", 8, "首發"),
-    ("科技創投TechCrunch", "https://techcrunch.com/feed/", 10, "首發"),
-    ("全球科技巨頭專線", f"https://news.google.com/rss/search?q={quote_plus('(馬斯克 OR Musk OR SpaceX OR Tesla OR 輝達 OR Nvidia OR OpenAI OR Anthropic OR 蘋果) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 8, "首發"),
+    # === 池二：全球科技／商業／熱度榜 ===
+    ("美國熱搜Trends", "https://trends.google.com/trending/rss?geo=US", 8, "熱度", "global_geek", 10),
+    ("日本熱搜Trends", "https://trends.google.com/trending/rss?geo=JP", 8, "熱度", "global_geek", 10),
+    ("韓國熱搜Trends", "https://trends.google.com/trending/rss?geo=KR", 5, "熱度", "global_geek", 10),
+    ("英國熱搜Trends", "https://trends.google.com/trending/rss?geo=GB", 4, "熱度", "global_geek", 10),
+    ("HN科技高分榜(250+讚)", "https://hnrss.org/frontpage?points=250", 8, "熱度", "global_geek", 12),
+    ("國際頭條", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en", 8, "熱度", "global_geek", 6),
+    ("華爾街日報-商業", "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness", 8, "首發", "global_geek", 10),
+    ("華爾街日報-科技", "https://feeds.content.dowjones.io/public/rss/RSSWSJD", 8, "首發", "global_geek", 10),
+    ("CNBC財經頭條", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", 8, "首發", "global_geek", 10),
+    ("科技創投TechCrunch", "https://techcrunch.com/feed/", 10, "首發", "global_geek", 10),
+    ("全球科技巨頭專線", f"https://news.google.com/rss/search?q={quote_plus('(馬斯克 OR Musk OR SpaceX OR Tesla OR 輝達 OR Nvidia OR OpenAI OR Anthropic OR 蘋果) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "首發", "global_geek", 8),
 
-    # === 軌道一：日本動漫＆影視美漫一手直連 ===
-    ("巴哈GNN直連", "https://gnn.gamer.com.tw/rss.xml", 15, "首發"),
-    ("日本AnimeAnime", "https://animeanime.jp/rss/index.rdf", 12, "首發"),
-    ("日本ComicNatalie", f"https://news.google.com/rss/search?q={quote_plus('site:natalie.mu/comic when:1d')}&hl=ja&gl=JP&ceid=JP:ja", 10, "首發"),
-    ("日本動漫ANN", "https://www.animenewsnetwork.com/news/rss.xml?ann-edition=us", 8, "首發"),
-    ("美漫爆料TheDirect", "https://thedirect.com/rss", 10, "首發"),
-    ("美漫電影ComicBook", "https://comicbook.com/feed/", 10, "首發"),
-    ("台灣電影重映與特典", f"https://news.google.com/rss/search?q={quote_plus('(威秀 OR IMAX OR 采昌 OR 木棉花 OR 車庫娛樂) (重映 OR 特典 OR 預售票 OR 海報 OR 劇場版) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 10, "首發"),
-    ("熱門動漫PV與演唱會", f"https://news.google.com/rss/search?q={quote_plus('(動畫 OR 劇場版 OR PV公開 OR 台灣上映 OR 來台開唱) (定檔 OR 公開 OR 搶票 OR 重映 OR 續篇) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 10, "首發"),
+    # === 池二：日本動漫＆影視美漫一手直連 ===
+    ("巴哈GNN直連", "https://gnn.gamer.com.tw/rss.xml", 12, "首發", "global_geek", 10),
+    ("日本AnimeAnime", "https://animeanime.jp/rss/index.rdf", 10, "首發", "global_geek", 10),
+    ("日本ComicNatalie", f"https://news.google.com/rss/search?q={quote_plus('site:natalie.mu/comic when:1d')}&hl=ja&gl=JP&ceid=JP:ja", 8, "首發", "global_geek", 10),
+    ("日本動漫ANN", "https://www.animenewsnetwork.com/news/rss.xml?ann-edition=us", 8, "首發", "global_geek", 10),
+    ("美漫爆料TheDirect", "https://thedirect.com/rss", 8, "首發", "global_geek", 10),
+    ("美漫電影ComicBook", "https://comicbook.com/feed/", 8, "首發", "global_geek", 10),
+    ("台灣電影重映與特典", f"https://news.google.com/rss/search?q={quote_plus('(威秀 OR IMAX OR 采昌 OR 木棉花 OR 車庫娛樂) (重映 OR 特典 OR 預售票 OR 海報 OR 劇場版) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 8, "首發", "global_geek", 10),
+    ("熱門動漫PV與演唱會", f"https://news.google.com/rss/search?q={quote_plus('(動畫 OR 劇場版 OR PV公開 OR 台灣上映 OR 來台開唱) (定檔 OR 公開 OR 搶票 OR 重映 OR 續篇) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 8, "首發", "global_geek", 10),
 
-    # === 軌道一：手機耳機＆限免聯名專線 ===
-    ("手機耳機3C重磅", f"https://news.google.com/rss/search?q={quote_plus('(POCO OR Nothing Phone OR 旗艦手機 OR 降噪耳機 OR Sony耳機 OR Soundcore) (發表 OR 台灣上市 OR 規格 OR 外洩 OR 跳水) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 8, "首發"),
-    ("3A限免與超狂聯名", f"https://news.google.com/rss/search?q={quote_plus('(Steam 限免 OR Epic 限免 OR 破盤史低 OR 麥當勞 聯名 OR 肯德基 聯名 OR 怪物彈珠 合作 OR 貓咪大戰爭 合作) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "首發"),
+    # === 池二：手機耳機＆限免聯名 ===
+    ("手機耳機3C重磅", f"https://news.google.com/rss/search?q={quote_plus('(POCO OR Nothing Phone OR 旗艦手機 OR 降噪耳機 OR Sony耳機 OR Soundcore) (發表 OR 台灣上市 OR 規格 OR 外洩 OR 跳水) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "首發", "global_geek", 10),
+    ("3A限免與超狂聯名", f"https://news.google.com/rss/search?q={quote_plus('(Steam 限免 OR Epic 限免 OR 破盤史低 OR 麥當勞 聯名 OR 肯德基 聯名 OR 怪物彈珠 合作 OR 貓咪大戰爭 合作) when:1d')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant", 6, "首發", "global_geek", 10),
 
-    # === 軌道一：YouTube 官方必爆頻道 ===
-    ("YT官方-Marvel", "https://www.youtube.com/feeds/videos.xml?channel_id=UCvC4D8onUfXzvjTOM-dBfEA", 4, "首發"),
-    ("YT官方-MrBeast", "https://www.youtube.com/feeds/videos.xml?channel_id=UCX6OQ3DkcsbYNE6H8uQQuVA", 3, "首發"),
-    ("YT官方-IShowSpeed", "https://www.youtube.com/feeds/videos.xml?channel_id=UCWsDFcIhY2DBi3GB5uykGXA", 4, "首發"),
+    # === 池二：YouTube 官方頻道 ===
+    ("YT官方-Marvel", "https://www.youtube.com/feeds/videos.xml?channel_id=UCvC4D8onUfXzvjTOM-dBfEA", 4, "首發", "global_geek", 12),
+    ("YT官方-MrBeast", "https://www.youtube.com/feeds/videos.xml?channel_id=UCX6OQ3DkcsbYNE6H8uQQuVA", 3, "首發", "global_geek", 12),
+    ("YT官方-IShowSpeed", "https://www.youtube.com/feeds/videos.xml?channel_id=UCWsDFcIhY2DBi3GB5uykGXA", 4, "首發", "global_geek", 12),
 
-    # === 軌道一：全球遊戲、3C硬體、太空科幻與娛樂一手站 ===
-    ("實況網紅Dexerto", "https://www.dexerto.com/feed/", 10, "首發"),
-    ("遊戲秘辛InsiderGaming", "https://insider-gaming.com/feed/", 8, "首發"),
-    ("遊戲重磅VGC", "https://www.videogameschronicle.com/feed/", 8, "首發"),
-    ("IGN遊戲新聞", "https://feeds.feedburner.com/ign/news", 8, "首發"),
-    ("4Gamers電玩", "https://www.4gamers.com.tw/rss/latest-news", 12, "首發"),
-    ("旗艦手機GSMArena", "https://www.gsmarena.com/rss-news-reviews.php3", 8, "首發"),
-    ("科技文化TheVerge", "https://www.theverge.com/rss/index.xml", 12, "首發"),
-    ("黑科技Futurism", "https://futurism.com/feed", 8, "首發"),
-    ("太空探索Space", "https://www.space.com/feeds/all", 5, "首發"),
-    ("NASA官方發布", "https://www.nasa.gov/news-release/feed/", 4, "首發"),
-    ("巨頭八卦TMZ", "https://www.tmz.com/rss.xml", 6, "首發"),
-    ("好萊塢快訊Deadline", "https://deadline.com/feed/", 8, "首發"),
-    ("電影娛樂Variety", "https://variety.com/feed/", 6, "首發"),
-    ("韓娛快訊Soompi", "https://www.soompi.com/feed", 5, "首發"),
-    ("音樂快訊Billboard", "https://www.billboard.com/feed/", 5, "首發"),
-    ("全球特大地震", "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_day.atom", 3, "首發"),
+    # === 池二：全球遊戲、3C硬體、太空科幻與娛樂一手站 ===
+    ("實況網紅Dexerto", "https://www.dexerto.com/feed/", 8, "首發", "global_geek", 10),
+    ("遊戲秘辛InsiderGaming", "https://insider-gaming.com/feed/", 8, "首發", "global_geek", 10),
+    ("遊戲重磅VGC", "https://www.videogameschronicle.com/feed/", 8, "首發", "global_geek", 10),
+    ("IGN遊戲新聞", "https://feeds.feedburner.com/ign/news", 6, "首發", "global_geek", 10),
+    ("4Gamers電玩", "https://www.4gamers.com.tw/rss/latest-news", 10, "首發", "global_geek", 10),
+    ("旗艦手機GSMArena", "https://www.gsmarena.com/rss-news-reviews.php3", 6, "首發", "global_geek", 10),
+    ("科技文化TheVerge", "https://www.theverge.com/rss/index.xml", 10, "首發", "global_geek", 10),
+    ("黑科技Futurism", "https://futurism.com/feed", 6, "首發", "global_geek", 10),
+    ("太空探索Space", "https://www.space.com/feeds/all", 5, "首發", "global_geek", 12),
+    ("NASA官方發布", "https://www.nasa.gov/news-release/feed/", 4, "首發", "global_geek", 12),
+    ("巨頭八卦TMZ", "https://www.tmz.com/rss.xml", 5, "首發", "global_geek", 10),
+    ("好萊塢快訊Deadline", "https://deadline.com/feed/", 6, "首發", "global_geek", 10),
+    ("電影娛樂Variety", "https://variety.com/feed/", 5, "首發", "global_geek", 10),
+    ("韓娛快訊Soompi", "https://www.soompi.com/feed", 4, "首發", "global_geek", 10),
+    ("音樂快訊Billboard", "https://www.billboard.com/feed/", 4, "首發", "global_geek", 10),
 ]
 
 TRIVIA_FEEDS = [
-    ("泛科學PanSci", "https://pansci.asia/feed", 6, "彩蛋"),
-    ("科學奇聞LiveScience", "https://www.livescience.com/feeds/all", 6, "彩蛋"),
-    ("科技新知ScienceAlert", "https://www.sciencealert.com/feed", 6, "彩蛋"),
+    ("泛科學PanSci", "https://pansci.asia/feed", 6, "彩蛋", "trivia", 72),
+    ("科學奇聞LiveScience", "https://www.livescience.com/feeds/all", 6, "彩蛋", "trivia", 72),
+    ("科技新知ScienceAlert", "https://www.sciencealert.com/feed", 6, "彩蛋", "trivia", 72),
 ]
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -121,7 +130,7 @@ STOP_BIGRAMS = {
     "報導", "表示", "曝光", "公開", "消息", "最新", "今天", "今日", "美國", "台灣", "日本",
     "官方", "發布", "宣布", "正式", "登場", "引發", "網友", "熱議", "新聞", "快訊", "時間",
     "動畫", "電影", "劇場", "場版", "預告", "上映", "人工", "工智", "智慧", "模型", "遊戲",
-    "手機", "推出", "發表", "系統", "平台", "公司", "市場", "確定", "預計", "全新",
+    "手機", "推出", "發表", "系統", "平台", "公司", "市場", "確定", "預計", "全新", "後續",
 }
 STOP_EN = {"the", "and", "for", "with", "from", "that", "this", "new", "news", "ptt", "http", "https", "com", "www"}
 
@@ -162,7 +171,6 @@ def strip_html(raw):
 
 
 def clean_card_text(text):
-    # 移除 Emoji 與不可印字元，避免 Pillow 畫出豆腐框
     s = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]", "", str(text or ""))
     return re.sub(r"\s+", " ", s).strip()
 
@@ -174,6 +182,14 @@ def md_bold_to_html(text):
 
 def strip_md_stars(text):
     return re.sub(r"\*\*(.+?)\*\*", r"\1", str(text or "")).strip()
+
+
+def format_age(age_mins):
+    if age_mins is None:
+        return "剛收錄"
+    if age_mins < 60:
+        return f"{max(1, age_mins)}分前"
+    return f"{age_mins / 60:.1f}小時前"
 
 
 def extract_topic_tokens(text):
@@ -267,7 +283,6 @@ def find_cjk_font_spec(bold=True):
 
     candidates.sort(key=lambda x: -x[0])
     for _, path in candidates:
-        # 若為 .ttc 字型集合，優先找出繁體中文 (TC) 索引
         if path.lower().endswith(".ttc"):
             best_idx = 0
             for idx in range(6):
@@ -307,7 +322,7 @@ def pick_theme_color(badge, category):
     mix = f"{badge} {category}"
     if "VIP" in mix:
         return (245, 158, 11), (18, 18, 22)      # 金色＋黑字
-    if any(k in mix for k in ("炸鍋", "PTT", "台灣", "突發", "社會", "地震", "政治")):
+    if any(k in mix for k in ("炸鍋", "PTT", "台灣", "突發", "社會", "地震", "政治", "國際", "災難")):
         return (239, 68, 68), (255, 255, 255)    # 紅色＋白字
     if any(k in mix for k in ("動漫", "遊戲", "影視", "電影", "實況", "音樂", "娛樂", "漫威")):
         return (168, 85, 247), (255, 255, 255)   # 紫色＋白字
@@ -320,7 +335,7 @@ def wrap_text_px(draw, text, font, max_w, max_lines=2):
     tokens = re.findall(r"[A-Za-z0-9_.\-%+:/]+|\s+|.", text)
     lines, cur = [], ""
     truncated = False
-    for i, tok in enumerate(tokens):
+    for tok in tokens:
         test = cur + tok
         if draw.textlength(test, font=font) <= max_w:
             cur = test
@@ -333,9 +348,7 @@ def wrap_text_px(draw, text, font, max_w, max_lines=2):
                     break
                 cur = tok.lstrip()
             else:
-                # 單一超長英文詞硬拆
-                cur = tok
-                lines.append(cur[:18])
+                lines.append(tok[:18])
                 if len(lines) >= max_lines:
                     truncated = True
                     cur = ""
@@ -379,7 +392,6 @@ def draw_pill(draw, x, y, text, font, fill, text_color, pad_x=22, pad_y=11, outl
 
 
 def build_visual_card(story_data, item, ctx, badge):
-    """生成 1280x720 繁體中文情報字卡，回傳 JPEG bytes（失敗時回傳 None）"""
     try:
         font_path, _ = find_cjk_font_spec(bold=True)
         if not font_path:
@@ -399,7 +411,6 @@ def build_visual_card(story_data, item, ctx, badge):
 
         if has_photo:
             canvas = ImageOps.fit(src_im, (W, H), method=Image.Resampling.LANCZOS)
-            # 繪製上下漸層遮罩：頂部微暗襯托膠囊、中段保留畫面、底部重暗保證文字銳利
             grad = Image.new("RGBA", (1, H), (0, 0, 0, 0))
             for y in range(H):
                 p = y / H
@@ -413,27 +424,19 @@ def build_visual_card(story_data, item, ctx, badge):
                 grad.putpixel((0, y), (8, 12, 20, min(246, a)))
             canvas = Image.alpha_composite(canvas, grad.resize((W, H), Image.Resampling.BILINEAR))
         else:
-            # 無圖時生成深色極簡情報字卡底圖
-            canvas = Image.new("RGBA", (W, H), (12, 16, 26, 255))
             bg_grad = Image.new("RGBA", (1, H), (0, 0, 0, 0))
             for y in range(H):
                 t = y / H
-                r = int(13 + 12 * t)
-                g = int(18 + 14 * t)
-                b = int(30 + 18 * t)
-                bg_grad.putpixel((0, y), (r, g, b, 255))
+                bg_grad.putpixel((0, y), (int(13 + 12 * t), int(18 + 14 * t), int(30 + 18 * t), 255))
             canvas = bg_grad.resize((W, H), Image.Resampling.BILINEAR)
 
             overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             od = ImageDraw.Draw(overlay)
-            # 細微背景格線增加雷達科技質感
             for gx in range(80, W, 80):
                 od.line([(gx, 0), (gx, H)], fill=(255, 255, 255, 10), width=1)
             for gy in range(80, H, 80):
                 od.line([(0, gy), (W, gy)], fill=(255, 255, 255, 10), width=1)
-            # 右上角淡淡主題光暈塊
             od.ellipse([W - 420, -180, W + 180, 420], fill=(*accent_rgb, 36))
-            # 左側 12px 主題色豎條
             od.rectangle([0, 0, 14, H], fill=(*accent_rgb, 255))
             canvas = Image.alpha_composite(canvas, overlay)
 
@@ -446,7 +449,6 @@ def build_visual_card(story_data, item, ctx, badge):
         f_title = load_font(64 if has_photo else 74, bold=True)
         f_foot = load_font(23, bold=False)
 
-        # 1. 左上角：分類色標膠囊 ＋ 可信度膠囊
         badge_prefix = "VIP · " if "VIP" in badge else ("炸鍋 · " if "炸鍋" in badge else "")
         w1, _ = draw_pill(
             draw, pad_x, 46, f"{badge_prefix}{cat_clean}", f_pill,
@@ -454,49 +456,40 @@ def build_visual_card(story_data, item, ctx, badge):
         )
         draw_pill(
             draw, pad_x + w1 + 16, 46, cred_clean, f_pill,
-            fill=(15, 23, 42, 195), text_color=(226, 232, 240, 255),
-            outline=(148, 163, 184, 150),
+            fill=(15, 23, 42, 200), text_color=(226, 232, 240, 255),
+            outline=(148, 163, 184, 160),
         )
 
-        # 2. 計算標題行數（有圖最多 2 行壓底；無圖置中偏下最多 3 行）
         max_lines = 2 if has_photo else 3
         lines = wrap_text_px(draw, title_clean, f_title, max_text_w, max_lines=max_lines)
         line_h = 84 if has_photo else 98
         total_title_h = len(lines) * line_h
 
         footer_y = H - 56
-        if has_photo:
-            title_start_y = footer_y - 34 - total_title_h
-        else:
-            title_start_y = int((H - total_title_h) / 2) + 18
+        title_start_y = (footer_y - 34 - total_title_h) if has_photo else (int((H - total_title_h) / 2) + 18)
 
-        # 3. 數據／關鍵亮點條（貼在主標題正上方）
+        # 高對比亮底數據短標，確保手機小圖一眼看清
         if stat_clean:
             stat_y = title_start_y - 68
             draw_pill(
                 draw, pad_x, stat_y, stat_clean, f_stat,
-                fill=(*accent_rgb, 240) if not has_photo else (15, 23, 42, 215),
-                text_color=(*accent_txt, 255) if not has_photo else (*accent_rgb, 255),
-                pad_x=20, pad_y=9,
-                outline=(*accent_rgb, 220) if has_photo else None,
+                fill=(*accent_rgb, 242), text_color=(*accent_txt, 255),
+                pad_x=22, pad_y=9,
             )
 
-        # 4. 繪製大字主標題（帶輕微陰影強化對比）
         y_cur = title_start_y
         for line in lines:
-            draw.text((pad_x + 3, y_cur + 4), line, font=f_title, fill=(0, 0, 0, 200))
+            draw.text((pad_x + 3, y_cur + 4), line, font=f_title, fill=(0, 0, 0, 205))
             draw.text((pad_x, y_cur), line, font=f_title, fill=(255, 255, 255, 255))
             y_cur += line_h
 
-        # 5. 底部極簡來源與台灣時間戳
         tw_time = datetime.now(TW_TZ).strftime("%m/%d %H:%M")
         foot_left = f"來源：{source_clean}" if source_clean else "全知情報雷達"
         foot_right = f"RADAR · {tw_time}"
-        draw.text((pad_x, footer_y), foot_left, font=f_foot, fill=(203, 213, 225, 220))
+        draw.text((pad_x, footer_y), foot_left, font=f_foot, fill=(203, 213, 225, 225))
         rw = draw.textlength(foot_right, font=f_foot)
-        draw.text((W - pad_x - rw, footer_y), foot_right, font=f_foot, fill=(148, 163, 184, 210))
+        draw.text((W - pad_x - rw, footer_y), foot_right, font=f_foot, fill=(148, 163, 184, 215))
 
-        # 底部 4px 主題細線收邊
         draw.rectangle([0, H - 5, W, H], fill=(*accent_rgb, 255))
 
         buf = BytesIO()
@@ -545,13 +538,8 @@ def extract_rss_media(entry, link):
     }
 
 
-def is_recent(entry, max_hours=MAX_AGE_HOURS):
-    pt = entry.get("published_parsed") or entry.get("updated_parsed")
-    return True if not pt else ((time.time() - calendar.timegm(pt)) / 3600) <= max_hours
-
-
-def fetch_ptt_board(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
-    name, board, min_push, pages = cfg
+def fetch_ptt_board(cfg, seen_set, vip_list):
+    name, board, min_push, pages, pool, max_hours = cfg
     items = []
     skip_prefix = ("[公告]", "[板務]", "[水桶]", "[協尋]", "[發錢]", "[徵求]", "[贈送]", "[置底]")
     url = f"https://www.ptt.cc/bbs/{board}/index.html"
@@ -592,8 +580,11 @@ def fetch_ptt_board(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
                     continue
 
                 ts_m = re.search(r"M\.(\d+)\.", href)
-                if ts_m and ((time.time() - int(ts_m.group(1))) / 3600) > max_hours:
-                    continue
+                age_mins = None
+                if ts_m:
+                    age_mins = max(0, int((time.time() - int(ts_m.group(1))) / 60))
+                    if age_mins > max_hours * 60:
+                        continue
 
                 uid = f"ptt::{href}"
                 if uid in seen_set:
@@ -602,6 +593,8 @@ def fetch_ptt_board(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
                     "uid": uid,
                     "source": name,
                     "track_hint": "炸鍋",
+                    "pool": pool,
+                    "age_mins": age_mins,
                     "traffic": push_label,
                     "vip_hit": match_vip(title, vip_list),
                     "title": title,
@@ -622,8 +615,9 @@ def fetch_ptt_board(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
         return items, f"[PTT失敗] {name}: {e}"
 
 
-def fetch_single_feed(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
-    name, url, limit, track = cfg
+def fetch_single_feed(cfg, seen_set, vip_list, override_hours=None):
+    name, url, limit, track, pool, feed_hours = cfg
+    max_hours = override_hours if override_hours is not None else feed_hours
     items = []
     try:
         resp = requests.get(url, headers=HEADERS, timeout=12)
@@ -635,16 +629,25 @@ def fetch_single_feed(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
             return items, f"[無資料] {name}"
         added = 0
         for entry in feed.entries[:limit]:
-            if not is_recent(entry, max_hours):
-                continue
+            pt = entry.get("published_parsed") or entry.get("updated_parsed")
+            if pt:
+                age_mins = max(0, int((time.time() - calendar.timegm(pt)) / 60))
+                if age_mins > max_hours * 60:
+                    continue
+            else:
+                age_mins = None
+
             link, title = entry.get("link", "").strip(), entry.get("title", "").strip()
             uid = f"{title}::{link}"
             if title and uid not in seen_set:
                 traffic = entry.get("ht_approx_traffic") or tmap.get(title) or ("250+讚" if "hnrss.org" in url else "")
+                is_wire = any(k in name for k in ("中央社", "UDN", "BBC"))
+                prio = 1 if is_wire else (2 if traffic else 3)
                 items.append({
-                    "uid": uid, "source": name, "track_hint": track,
-                    "traffic": str(traffic).strip(), "vip_hit": match_vip(title, vip_list),
-                    "title": title, "link": link, "priority": 2 if traffic else 3,
+                    "uid": uid, "source": name, "track_hint": track, "pool": pool,
+                    "age_mins": age_mins, "traffic": str(traffic).strip(),
+                    "vip_hit": match_vip(title, vip_list), "title": title,
+                    "link": link, "priority": prio,
                     **extract_rss_media(entry, link),
                 })
                 added += 1
@@ -653,17 +656,17 @@ def fetch_single_feed(cfg, seen_set, vip_list, max_hours=MAX_AGE_HOURS):
         return items, f"[連線失敗] {name}: {e}"
 
 
-def fetch_feeds_parallel(feeds, seen_set, vip_list, max_hours=MAX_AGE_HOURS, include_ptt=False):
+def fetch_feeds_parallel(feeds, seen_set, vip_list, override_hours=None, include_ptt=False):
     all_items = []
-    with ThreadPoolExecutor(max_workers=14) as ex:
-        futs = [ex.submit(fetch_single_feed, cfg, seen_set, vip_list, max_hours) for cfg in feeds]
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        futs = [ex.submit(fetch_single_feed, cfg, seen_set, vip_list, override_hours) for cfg in feeds]
         if include_ptt:
-            futs.extend(ex.submit(fetch_ptt_board, cfg, seen_set, vip_list, max_hours) for cfg in PTT_BOARDS)
+            futs.extend(ex.submit(fetch_ptt_board, cfg, seen_set, vip_list) for cfg in PTT_BOARDS)
         for f in futs:
             items, log = f.result()
             print(log)
             all_items.extend(items)
-    all_items.sort(key=lambda x: (0 if x["vip_hit"] else x.get("priority", 3)))
+    all_items.sort(key=lambda x: (0 if x["vip_hit"] else x.get("priority", 3), x.get("age_mins") if x.get("age_mins") is not None else 999))
     return all_items
 
 
@@ -905,13 +908,16 @@ def reply_tg(text, reply_to_id=None):
 
 
 # ==========================================
-# AI 海選與 3 秒閃卡生成
+# 方案 A：雙池分軌海選 ＋ 3 秒閃卡生成
 # ==========================================
 
-def stage1_dual_track_hunt(items, state):
+def stage1_pool_hunt(items, state, pool_type):
+    if not items:
+        return []
+    now_tw = datetime.now(TW_TZ).strftime("%Y-%m-%d %H:%M")
     lines = []
     for i, it in enumerate(items):
-        tags = [it["source"]]
+        tags = [it["source"], format_age(it.get("age_mins"))]
         if it.get("vip_hit"):
             tags.append(f"👑VIP加權:{it['vip_hit']}")
         if it.get("traffic"):
@@ -925,25 +931,33 @@ def stage1_dual_track_hunt(items, state):
     likes = "\n".join(f"- {x}" for x in state["taste"]["likes"][-15:]) or "（尚無）"
     dislikes = "\n".join(f"- {x}" for x in state["taste"]["dislikes"][-15:]) or "（尚無）"
 
-    prompt = f"""你是台灣科技、遊戲、影視動漫與時事情報評審。請從候選清單中，強制選出本輪最具關注價值的 **前 3 則（必須是 3 個不同事件）**，並誠實給出 1.0～10.0 分（切勿回傳空陣列，由後端程式決定門檻）。
+    if pool_type == "zh_breaking":
+        role_focus = """本池為【中文即時突發專線】（中央社／UDN／BBC中文／PTT八卦／台灣熱搜）。
+專注篩選：台灣與國際重大突發災難事故（重大死傷、強震、大規模停電）、重大政經／司法／食安震撼彈、全台熱議社會爆點。
+【極嚴格過濾】：一般車禍、地方小案、政客日常口水互嗆、藝人花邊、美食旅遊業配一律給 6.5 分以下！"""
+    else:
+        role_focus = """本池為【全球科技／遊戲／動漫／影視一手專線】。
+專注篩選：矽谷巨頭與 AI 實質突破（輝達／OpenAI／Anthropic／馬斯克／蘋果）、頂流遊戲大作或 3A 限免史低、熱門動漫新季 PV／台灣重映／影城限量特典、高 CP 手機耳機重磅發表或跳水、實況圈大事件。
+【極嚴格過濾】：遊戲小修 Bug、普通折價券、無依據謠言、例行財報與小幅股價波動一律給 6.5 分以下！"""
 
-【誠實評分尺標】：
-- **9.0～10.0 分**：重大突發事件（台灣大事／PTT大爆文、科技巨頭併購或顛覆性發表、頂流遊戲/動漫重磅 PV 或定檔、大型限免／史低／特典開搶）。
-- **8.0～8.9 分**：明確有料、台灣年輕人會想點開看的一手消息（新機／耳機發表或降價、熱門作品重要進度、AI 新功能／關鍵政策、實況圈或社群熱議事件、高熱度 Trends）。
-- **6.0～7.9 分**：一般例行新聞、小幅更新、普通花邊或熱度不夠的消息。
-- **1.0～5.9 分**：廢文、口水戰、舊聞二手補報、或與下方【已推播近期事件】重複的同一主題。
+    prompt = f"""現在是台灣時間 {now_tw}。你是即時情報評審，請從以下候選清單中，強制選出本池最具即時關注價值的 **前 2 則（必須是 2 個不同事件）**，並誠實打 1.0～10.0 分（切勿回傳空陣列）。
 
-【去重與加權原則】：
-1. **同批去重**：同一事件只選 1 則最新一手來源，另外 2 則名額必須給其他不同事件。
-2. **跨批去重**：下方【已推播近期事件】已報過的同一事件，直接給 4.0 分以下並避開。
-3. **VIP 加權**：標記「👑VIP加權」且非重複舊聞時，可酌情加 0.4 分。
-4. **用戶口味**：高分偏好加分（{likes}）；降分排除扣分（{dislikes}）。
+{role_focus}
+
+【即時性與舊案過濾鐵則】：
+1. **首發優先**：優先選擇發布時間最短（例如幾十分鐘內）的一手突發；若是昨天或前天就發生的舊案整理／媒體補報，沒有重大新進展一律壓到 6.5 分以下。
+2. **誠實評分尺標**：
+   - **9.0～10.0 分（突發直通車）**：剛發生的重大災難死傷、撼動全台或全球的突發核彈、頂流大作重磅首發。
+   - **8.0～8.9 分（達標推播）**：確實有料、新鮮度高且台灣年輕人會想看的一手情報。
+   - **7.9 分以下**：平淡例行新聞、舊聞補報、地方小事或口水戰。
+3. **同批＋跨批去重**：兩則必須是不同事件；下方【已推播近期事件】報過的同主題直接壓到 4.0 分以下避開。
+4. **VIP 與口味加權**：標記「👑VIP加權」且非舊聞重複時酌加 0.4 分；高分偏好（{likes}）加分、降分排除（{dislikes}）扣分。
 
 【已推播近期事件（嚴禁重複同主題）】：
 {history}
 
-回傳嚴格 JSON 陣列（固定 3 筆不同主題，依分數由高到低排序）：
-[{{"index": 編號整數, "score": 8.4, "track": "首發"或"炸鍋", "category": "2~4字分類", "reason": "一句話核心重點", "search_query": "3~5字核心關鍵字"}}]
+回傳嚴格 JSON 陣列（固定 2 筆不同主題，依分數高到低排序）：
+[{{"index": 編號整數, "score": 8.6, "track": "首發"或"炸鍋", "category": "2~4字分類", "reason": "一句話核心重點", "search_query": "3~5字核心關鍵字"}}]
 
 【候選清單】：
 {chr(10).join(lines)}
@@ -953,39 +967,41 @@ def stage1_dual_track_hunt(items, state):
 
 
 def stage2_briefing(item, ctx, pick, is_trivia=False):
+    now_tw = datetime.now(TW_TZ).strftime("%Y-%m-%d %H:%M")
     src_text = ctx["full_text"] or "（無詳細全文，請僅依標題與確鑿公開背景解析，絕不編造細節或誇大規格）"
     mode_desc = "深夜硬核科學／技術冷知識閃卡" if is_trivia else f"「{pick.get('track', '首發')}軌」3秒極速情報閃卡"
     vip_note = f"（VIP 哨兵命中：{item['vip_hit']}，請點出最新進度）" if item.get("vip_hit") else ""
 
-    prompt = f"""你是極簡硬核的科技、動漫影視與時事情報編輯，專長是讓人「3 秒掃完立刻懂」。全程使用繁體中文（台灣用語）。
+    prompt = f"""現在是台灣時間 {now_tw}。你是極簡硬核的科技、動漫影視與時事情報編輯，專長是讓人「3 秒掃完立刻懂」。全程使用繁體中文（台灣用語）。
 
 素材資訊（{mode_desc} {vip_note}）：
 - 標題：{item['title']}
-- 來源：{item['source']}
+- 來源：{item['source']}（收錄時效：{format_age(item.get('age_mins'))}）
 - 亮點：{pick.get('reason', '')}
 - 多方內文與社群脈絡：
 {src_text}
 
-【絕對禁令】：
+【絕對禁令與時效誠實原則】：
 1. 嚴禁農場與情緒字眼（太扯、誇張、放大絕、地表最強、震撼、神作、史詩級、賈維斯）。
 2. 嚴禁廢話建議（嚴禁出現「暫無須購票」、「無需過度猜測」、「持續密切追蹤」這類沒意義的湊字句）。
-3. 嚴禁腦補原文沒寫的數字、日期或功能；若是社群傳聞／PTT 爆料，必須如實標示。
+3. **嚴禁把昨日舊案寫成剛剛發生**：對照現在時間（{now_tw}）與內文日期，若事故或消息本質上發生在昨天或更早、本篇屬於後續進展（例如逮捕嫌犯、傷亡更新、官方回應），請在 `card_stat` 或 `headline` 明確帶出「後續」或實際日期，並把焦點放在最新進展。
+4. 嚴禁腦補原文沒寫的數字、日期或功能；若是社群傳聞／PTT 爆料，必須如實標示。
 
 【欄位規格】：
-1. `category`：2～4 字精簡分類（如 太空科技、動漫新訊、AI巨頭、遊戲重磅、台灣焦點）。
+1. `category`：2～4 字精簡分類（如 國際突發、台灣焦點、太空科技、動漫新訊、AI巨頭、遊戲重磅）。
 2. `credibility`：僅限三選一：`官宣一手`、`媒體報導`、`社群爆料`。
 3. `card_title`：壓在圖片上的超精簡大字標，**10～18 字**，直擊核心，禁用驚嘆號與 Emoji。
-4. `card_stat`：壓在圖片主標上方的短亮點標籤，**4～12 字**，優先放最吸睛的數字或時間（如 `2027.04.16 上映`、`斷訊逾 2 週`、`效能 +200 倍`、`PTT 爆文`），禁用 Emoji。
+4. `card_stat`：壓在圖片主標上方的短亮點標籤，**4～12 字**，優先放最吸睛的數字或時態（如 `釀26死10傷`、`後續·逮5人`、`2027.04.16 上映`、`PTT 爆文`），禁用 Emoji。
 5. `headline`：文字區主標，**22 字以內**，事實導向、無農場詞。
-6. `bullets`：固定 **3 條極短重點**（陣列），每條 `text` 嚴格壓在 **18～28 字**，讓讀者 3 秒掃完；把關鍵數字、日期、專有名詞用 `**粗體**` 標出（每條最多 1～2 處粗體）：
+6. `bullets`：固定 **3 條極短重點**（陣列），每條 `text` 嚴格壓在 **18～28 字**，讓讀者 3 秒掃完；把關鍵數字、日期、專有名詞用 `**粗體**` 標出（每條 1～2 處）：
    - 第 1 條：`icon` 用 `🔹`，`label` 用 `現況`（發生了什麼＋關鍵數字/日期）
-   - 第 2 條：`icon` 用 `⚠️`，`label` 用 `限制` 或 `關鍵`（硬體門檻、使用坑點、爭議或技術瓶頸）
+   - 第 2 條：`icon` 用 `⚠️`，`label` 用 `限制` 或 `關鍵`（硬體門檻、使用坑點、爭議或關鍵轉折）
    - 第 3 條：若有明確動作（搶票、限免領取、更新、避雷）則 `icon` 用 `🎯`、`label` 用 `動作`；否則 `icon` 用 `💡`、`label` 用 `影響`（一句精準點評，絕不湊廢話）
 7. `detail`：**130～200 字**完整背景、專有名詞白話解釋與原文細節（將收在可折疊引用框內；純文字，禁用星號或井字號）。
 8. `youtube_query`：最適合搜 YouTube 官方影片、預告或解析的關鍵字。
 
 嚴格回傳 JSON 物件：
-{{"category": "分類", "credibility": "媒體報導", "card_title": "10~18字圖卡大標", "card_stat": "4~12字關鍵數據", "headline": "22字以內主標", "bullets": [{{"icon": "🔹", "label": "現況", "text": "..."}}, {{"icon": "⚠️", "label": "限制", "text": "..."}}, {{"icon": "💡", "label": "影響", "text": "..."}}], "detail": "130~200字折疊補充細節", "youtube_query": "搜尋詞"}}
+{{"category": "分類", "credibility": "媒體報導", "card_title": "10~18字圖卡大標", "card_stat": "4~12字關鍵數據", "headline": "22字以內主標", "bullets": [{{"icon": "🔹", "label": "現況", "text": "..."}}, {{"icon": "⚠️", "label": "關鍵", "text": "..."}}, {{"icon": "💡", "label": "影響", "text": "..."}}], "detail": "130~200字折疊補充細節", "youtube_query": "搜尋詞"}}
 """
     res = call_gemini(prompt, expect_json=True)
     return res if isinstance(res, dict) else {}
@@ -1021,7 +1037,6 @@ def format_flashcard_caption(story_data, item, badge):
     caption = f"{header_line}\n\n{core_block}"
 
     if detail_raw:
-        # 保留 Telegram 圖片說明 1024 字上限的安全空間
         max_detail_len = max(0, 920 - len(caption))
         if max_detail_len >= 40:
             trimmed = detail_raw[:max_detail_len].rstrip()
@@ -1066,7 +1081,6 @@ def send_story_to_telegram(story_data, item, ctx, badge):
             return cat_raw, head_raw, plain_summary, plain_full, msg_ids
         print(f"[字卡上傳失敗，改用備援] HTTP {r.status_code}: {r.text[:160]}")
 
-    # 備援 1：直接送原圖網址
     img = ctx.get("image_url", "")
     if img:
         r = send_tg("sendPhoto", {
@@ -1077,7 +1091,6 @@ def send_story_to_telegram(story_data, item, ctx, badge):
             msg_ids.append(r.json()["result"]["message_id"])
             return cat_raw, head_raw, plain_summary, plain_full, msg_ids
 
-    # 備援 2：純文字閃卡
     mr = send_tg("sendMessage", {
         "chat_id": TELEGRAM_CHAT_ID, "text": caption, "parse_mode": "HTML",
         "disable_web_page_preview": not bool(ctx["youtube_url"]), "reply_markup": markup,
@@ -1106,7 +1119,7 @@ def run_late_night_egg(state, seen_set, sent_count_now):
         return
 
     print("[深夜彩蛋] 今日偏安靜，啟動硬核科學／技術新知閃卡...")
-    trivia_items = fetch_feeds_parallel(TRIVIA_FEEDS, seen_set, [], max_hours=72, include_ptt=False)
+    trivia_items = fetch_feeds_parallel(TRIVIA_FEEDS, seen_set, [], override_hours=72, include_ptt=False)
     if not trivia_items:
         return
     listing = "\n".join(f"{i}. [{it['source']}] {it['title']}" for i, it in enumerate(trivia_items[:20]))
@@ -1144,69 +1157,86 @@ def main():
     today_str = datetime.now(TW_TZ).strftime("%Y-%m-%d")
     new_items = fetch_feeds_parallel(FEEDS, seen_set, state["vip_watchlist"], include_ptt=True)
 
+    zh_batch = [it for it in new_items if it.get("pool") == "zh_breaking"][:90]
+    geek_batch = [it for it in new_items if it.get("pool") == "global_geek"][:130]
+
     recent_texts = [
         f"{e.get('headline', '')} {e.get('raw_title', '')}"
         for e in state["sent_events"][-35:]
     ]
 
-    sent_count = 0
-    if new_items:
-        batch = new_items[:180]
-        picks = stage1_dual_track_hunt(batch, state)
-        print(f"[海選前三評分] {json.dumps(picks, ensure_ascii=False)}")
-
-        valid_picks = []
-        used = set()
+    combined_picks = []
+    seen_pick_uids = set()
+    for pool_name, pool_batch in (("zh_breaking", zh_batch), ("global_geek", geek_batch)):
+        if not pool_batch:
+            continue
+        picks = stage1_pool_hunt(pool_batch, state, pool_name)
+        print(f"[分池海選-{pool_name}] {json.dumps(picks, ensure_ascii=False)}")
         for pick in picks:
             try:
                 idx, score = int(pick.get("index", -1)), float(pick.get("score", 0))
             except (TypeError, ValueError):
                 continue
-            if 0 <= idx < len(batch) and idx not in used:
-                used.add(idx)
-                item = batch[idx]
-                print(f"  - 候選 {score:.1f}分 | [{item['source']}] {item['title'][:45]}")
+            if 0 <= idx < len(pool_batch):
+                item = pool_batch[idx]
+                if item["uid"] in seen_pick_uids:
+                    continue
+                seen_pick_uids.add(item["uid"])
+                print(f"  - [{pool_name}] {score:.1f}分 | {format_age(item.get('age_mins'))} | [{item['source']}] {item['title'][:40]}")
                 if score >= MIN_HYPE_SCORE:
-                    valid_picks.append((score, idx, pick))
+                    combined_picks.append((score, item, pick))
 
-        valid_picks.sort(key=lambda x: (-x[0], 0 if batch[x[1]]["vip_hit"] else 1))
+    # 依分數高到低排序；同分時優先推更即時的新聞
+    combined_picks.sort(
+        key=lambda x: (-x[0], x[1].get("age_mins") if x[1].get("age_mins") is not None else 999, 0 if x[1]["vip_hit"] else 1)
+    )
 
-        for score, idx, pick in valid_picks:
-            if sent_count >= MAX_ALERTS_PER_RUN:
-                break
-            item = batch[idx]
-            cand_sig = f"{item['title']} {pick.get('reason', '')}"
-            if is_duplicate_topic(cand_sig, recent_texts):
-                print(f"[同事件去重擋下] {item['title'][:40]}")
-                continue
+    sent_count = 0
+    deferred_uids = set()
+    for score, item, pick in combined_picks:
+        cand_sig = f"{item['title']} {pick.get('reason', '')}"
+        if is_duplicate_topic(cand_sig, recent_texts):
+            print(f"[同事件去重擋下] {item['title'][:40]}")
+            continue
 
-            ctx = fetch_article_context(item, str(pick.get("search_query", "")).strip())
-            story = stage2_briefing(item, ctx, pick)
-            if not (story.get("bullets") or story.get("detail") or story.get("story")):
-                continue
+        # 平日單輪限 1 則；若同時有 >= 9.0 分突發大事，破例啟動直通車放行第 2 則
+        can_send = (sent_count < MAX_ALERTS_PER_RUN) or (sent_count < MAX_BREAKING_ALERTS and score >= BREAKING_SCORE)
+        if not can_send:
+            # 若為 3 小時內 8.5 分以上的新鮮遺珠，保留最多 1 則給下一輪補發
+            age = item.get("age_mins")
+            if len(deferred_uids) < 1 and score >= 8.5 and (age is None or age <= 180):
+                deferred_uids.add(item["uid"])
+                print(f"[保留下輪補發] ({score:.1f}分) {item['title'][:38]}")
+            continue
 
-            badge = "👑 VIP 哨兵" if item.get("vip_hit") else ("⚡ 搶先情報" if pick.get("track") == "首發" else "🔥 全網炸鍋")
-            cat, head, summary, body, mids = send_story_to_telegram(story, item, ctx, badge)
-            ev = {
-                "ts": int(time.time()), "date_tw": today_str, "category": cat,
-                "headline": head, "raw_title": item["title"], "summary": summary[:140],
-                "context": (body + "\n" + ctx["full_text"][:500])[:950], "msg_ids": mids,
-            }
-            state["sent_events"].append(ev)
-            recent_texts.append(f"{head} {item['title']}")
-            push_event_to_gas(ev)
-            sent_count += 1
-            print(f"[已推播-{badge}] ({score}分) {head}")
+        ctx = fetch_article_context(item, str(pick.get("search_query", "")).strip())
+        story = stage2_briefing(item, ctx, pick)
+        if not (story.get("bullets") or story.get("detail") or story.get("story")):
+            continue
 
-        for item in new_items:
+        badge = "👑 VIP 哨兵" if item.get("vip_hit") else ("⚡ 搶先情報" if pick.get("track") == "首發" else "🔥 全網炸鍋")
+        cat, head, summary, body, mids = send_story_to_telegram(story, item, ctx, badge)
+        ev = {
+            "ts": int(time.time()), "date_tw": today_str, "category": cat,
+            "headline": head, "raw_title": item["title"], "summary": summary[:140],
+            "context": (body + "\n" + ctx["full_text"][:500])[:950], "msg_ids": mids,
+        }
+        state["sent_events"].append(ev)
+        recent_texts.append(f"{head} {item['title']}")
+        push_event_to_gas(ev)
+        sent_count += 1
+        print(f"[已推播-{badge}] ({score:.1f}分) {head}")
+
+    for item in new_items:
+        if item["uid"] not in deferred_uids:
             state["seen_uids"].append(item["uid"])
 
     if is_first_run and sent_count == 0:
-        reply_tg("✅ 視覺字卡版極速情報雷達已啟動（16:9 自動字卡＋3 秒閃卡＋折疊詳解）。")
+        reply_tg("✅ 雙池極速視覺雷達已啟動（中央社／UDN／BBC／PTT 4 小時突發專線＋9 分直通車）。")
 
     run_late_night_egg(state, set(state["seen_uids"]), sent_count)
     save_state(state)
-    print(f"本次掃描 {len(new_items)} 則新訊，推播 {sent_count} 則閃卡。")
+    print(f"本次掃描 {len(new_items)} 則新訊（中文池 {len(zh_batch)} / 全球池 {len(geek_batch)}），推播 {sent_count} 則，保留 {len(deferred_uids)} 則下輪補發。")
 
 
 if __name__ == "__main__":
